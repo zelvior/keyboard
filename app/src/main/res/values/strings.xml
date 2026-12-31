@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Zelvi Keyboard</string>
+    <string name="ime_name">Zelvi Keyboard</string>
+
+    <string name="subtype_en">English (US)</string>
+    <string name="subtype_ur">اردو</string>
+    <string name="subtype_fr">Français</string>
+    <string name="subtype_de">Deutsch</string>
+    <string name="subtype_es">Español</string>
+
+    <string name="status_enabled">Enabled in system settings</string>
+    <string name="status_not_enabled">Not enabled yet</string>
+    <string name="status_default">Set as default keyboard</string>
+    <string name="status_not_default">Tap a text field, then choose Zelvi Keyboard</string>
+</resources>
