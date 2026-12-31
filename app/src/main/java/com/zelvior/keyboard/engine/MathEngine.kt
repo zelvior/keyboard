@@ -149,11 +149,34 @@ object MathEngine {
         if (abs(value) < 5e-13) return "0"
         val rounded = Math.round(value * 1e10) / 1e10
         if (abs(rounded - Math.round(rounded)) < 1e-9 && abs(rounded) < 1e15) {
-            return Math.round(rounded).toString()
+            return groupInteger(Math.round(rounded).toString())
         }
         var text = String.format(Locale.US, "%.8f", rounded)
         text = text.trimEnd('0').trimEnd('.')
-        return if (text == "-0") "0" else text
+        if (text == "-0") return "0"
+        val dot = text.indexOf('.')
+        return if (dot > 0) {
+            groupInteger(text.substring(0, dot)) + text.substring(dot)
+        } else {
+            text
+        }
+    }
+
+    /** "1234567" -> "1,234,567" (sign-aware). */
+    private fun groupInteger(digits: String): String {
+        val negative = digits.startsWith("-")
+        val body = if (negative) digits.substring(1) else digits
+        if (body.length <= 3) return digits
+        val sb = StringBuilder()
+        if (negative) sb.append('-')
+        var i = body.length % 3
+        if (i > 0) sb.append(body, 0, i)
+        while (i < body.length) {
+            if (sb.length > if (negative) 1 else 0) sb.append(',')
+            sb.append(body, i, i + 3)
+            i += 3
+        }
+        return sb.toString()
     }
 
     private class Parser(private val input: String) {

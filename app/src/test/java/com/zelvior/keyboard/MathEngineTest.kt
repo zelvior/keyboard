@@ -36,8 +36,9 @@ class MathEngineTest {
     @Test
     fun functionsAndConstants() {
         assertEquals("16", formatted("sqrt(256)"))
-        assertEquals("1", formatted("sin(0)"))
-        assertEquals("6.2831853072", formatted("2*pi"))
+        assertEquals("1", formatted("cos(0)"))
+        assertEquals("1", formatted("sin(90)"))
+        assertEquals("6.28318531", formatted("2*pi"))
         assertEquals("9", formatted("abs(-9)"))
         assertEquals("1,000", formatted("900+100"))
     }
