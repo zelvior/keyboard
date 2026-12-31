@@ -8,7 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.media.AudioManager
+import android.view.SoundEffectConstants
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
@@ -778,7 +778,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun playKeySound() {
         if (settings?.soundEnabled == true) {
             try {
-                playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
+                playSoundEffect(SoundEffectConstants.CLICK)
             } catch (_: Exception) {
             }
         }

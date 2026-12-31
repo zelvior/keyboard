@@ -15,6 +15,7 @@ import android.view.View
  */
 object Haptics {
 
+    @Suppress("DEPRECATION") // Legacy VIBRATOR_SERVICE string is intentional (minSdk 21).
     fun tick(view: View, strong: Boolean = false, enabled: Boolean = true) {
         if (!enabled) return
         try {
