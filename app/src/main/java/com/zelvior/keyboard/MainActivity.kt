@@ -2,6 +2,7 @@ package com.zelvior.keyboard
 
 import android.app.Activity
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -100,7 +101,8 @@ class MainActivity : Activity() {
         val chooseButton = Button(this).apply {
             text = "Choose as current keyboard"
             setOnClickListener {
-                val manager = getSystemService(InputMethodManager::class.java)
+                val manager = getSystemService(Context.INPUT_METHOD_SERVICE)
+                    as? InputMethodManager
                 manager?.showInputMethodPicker()
             }
         }
