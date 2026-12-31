@@ -99,6 +99,20 @@ class KeyboardSettings(context: Context) {
             prefs.edit().putFloat(KEY_SCALE, value.coerceIn(0.85f, 1.25f)).apply()
         }
 
+    /**
+     * Keyboard length (height) multiplier, 0.85..1.35. Stretches the
+     * key rows vertically; editable from the gear panel beside the
+     * suggestions and from the app dashboard.
+     */
+    var keyboardLengthScale: Float
+        get() = prefs.getFloat(KEY_LENGTH_SCALE, 1f)
+            .coerceIn(0.85f, 1.35f)
+        set(value) {
+            prefs.edit()
+                .putFloat(KEY_LENGTH_SCALE, value.coerceIn(0.85f, 1.35f))
+                .apply()
+        }
+
     /** 0 = light ticks, 1 = strong ticks. */
     var hapticStrength: Int
         get() = prefs.getInt(KEY_HAPTIC_STRENGTH, 0).coerceIn(0, 1)
@@ -251,6 +265,7 @@ class KeyboardSettings(context: Context) {
         private const val KEY_HAND_MODE = "hand_mode"
         private const val KEY_NUMBER_ROW = "number_row"
         private const val KEY_SCALE = "keyboard_scale"
+        private const val KEY_LENGTH_SCALE = "keyboard_length_scale"
         private const val KEY_HAPTIC_STRENGTH = "haptic_strength"
         private const val KEY_LEARNED_WORDS = "learned_words"
         private const val KEY_SNIPPETS = "snippets"
