@@ -14,8 +14,7 @@ enum class KeyKind {
     MODE_LETTERS,   // "ABC"
     MODE_SYMBOLS_2, // "#+="
     EMOJI_KEY,
-    GLOBE,
-    MIC
+    SETTINGS_KEY
 }
 
 /**

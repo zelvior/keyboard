@@ -36,8 +36,7 @@ interface KeyboardCallback {
     fun moveCursor(delta: Int)
     fun onEnterKey()
     fun onEmojiKey()
-    fun onGlobeKey()
-    fun onMicKey()
+    fun onSettingsKey()
     fun onSuggestionClicked(word: String)
     fun onOneHandedModeChanged(mode: HandMode)
 }
@@ -54,7 +53,8 @@ interface KeyboardCallback {
  * - spacebar slide cursor control
  * - delete auto-repeat, one-shot shift / double-tap caps lock
  * - crisp haptics on press, slide steps and mode changes
- * - an integrated QuickType-style suggestion bar with an expand chevron
+ * - an integrated suggestion bar with expand and a settings gear
+ *   (gear opens the control panel: language, one-handed, length, voice…)
  */
 class KeyboardView(context: Context) : View(context) {
 
@@ -122,7 +122,6 @@ class KeyboardView(context: Context) : View(context) {
 
     private enum class Mode { LETTERS, SYMBOLS1, SYMBOLS2 }
     private enum class ShiftState { OFF, ONE_SHOT, LOCKED }
-    private enum class StripKey { GLOBE, MIC }
 
     private data class KeyPos(val row: Int, val col: Int)
     private data class Palette(
@@ -145,7 +144,6 @@ class KeyboardView(context: Context) : View(context) {
     private var downY = 0f
     private var pressed: KeyPos? = null
     private var lastPressed: KeyPos? = null
-    private var pressedStrip: StripKey? = null
     private var cursorSliding = false
     private var slideConsumedPx = 0f
     private var swipeStarted = false
@@ -170,8 +168,6 @@ class KeyboardView(context: Context) : View(context) {
     private val handler = Handler(Looper.getMainLooper())
     private var longPressRunnable: Runnable? = null
     private var deleteRunnable: Runnable? = null
-    private var stripLongPressRunnable: Runnable? = null
-    private var stripLongPressed = false
 
     private val density: Float = resources.displayMetrics.density
     private fun dp(value: Float): Float = value * density
@@ -207,14 +203,17 @@ class KeyboardView(context: Context) : View(context) {
             (min(widthDp, 520f) / 393f).coerceIn(0.9f, 1.15f)
         }
         val scale = ref * (settings?.keyboardScale ?: 1f)
+        val lengthScale = (settings?.keyboardLengthScale ?: 1f)
+            .coerceIn(0.85f, 1.35f)
         fun scaled(value: Float): Float = dp(value) * scale
         return Metrics(
             landscape = landscape,
-            keyHeight = scaled(if (landscape) 31f else 43f),
+            keyHeight = scaled(if (landscape) 31f else 43f) * lengthScale,
             gapX = scaled(6f),
-            gapY = scaled(if (landscape) 10f else 11.5f),
+            gapY = scaled(if (landscape) 10f else 11.5f) *
+                (0.55f + 0.45f * lengthScale),
             suggestionHeight = scaled(if (landscape) 41f else 44f),
-            bottomStripHeight = scaled(if (landscape) 26f else 40f),
+            bottomStripHeight = scaled(if (landscape) 14f else 20f),
             radius = scaled(5f),
             letterFont = scaled(if (landscape) 23f else 22.5f),
             topPad = scaled(9f)
@@ -411,6 +410,9 @@ class KeyboardView(context: Context) : View(context) {
     private fun rebuildRows() {
         rows = buildRows()
         if (width > 0) computeRects(width)
+        // Row count can change (number row, symbol pages): the IME window
+        // must re-measure or the keyboard keeps the old height.
+        requestLayout()
         invalidate()
     }
 
@@ -516,33 +518,47 @@ class KeyboardView(context: Context) : View(context) {
         val x = event.x
         val y = event.y
 
-        // Suggestion bar.
+        // Suggestion bar. The gear button at the right end is always
+        // live (even in password fields) and opens the control panel.
         if (y < suggestionHeight) {
             activePointerId = event.getPointerId(0)
+            val gearW = dp(46f)
+            val boundsLeft = if (contentRightPx > contentLeftPx) {
+                contentLeftPx
+            } else {
+                0f
+            }
+            val boundsRight = if (contentRightPx > contentLeftPx) {
+                contentRightPx
+            } else {
+                width.toFloat()
+            }
+            if (x >= boundsRight - gearW && x <= boundsRight) {
+                callback?.onSettingsKey()
+                haptic(strong = true)
+                return true
+            }
             if (suggestionsEnabled && suggestions.isNotEmpty()) {
                 val expandW = dp(46f)
-                val boundsLeft = if (contentRightPx > contentLeftPx) {
-                    contentLeftPx
-                } else {
-                    0f
-                }
-                val boundsRight = if (contentRightPx > contentLeftPx) {
-                    contentRightPx
-                } else {
-                    width.toFloat()
-                }
-                if (x >= boundsRight - expandW && x <= boundsRight) {
+                if (x >= boundsRight - gearW - expandW &&
+                    x < boundsRight - gearW
+                ) {
                     expandedSuggestions = !expandedSuggestions
                     haptic(strong = true)
                     invalidate()
                     return true
                 }
-                val cellW = ((boundsRight - boundsLeft - expandW) / 3f)
-                    .coerceAtLeast(dp(40f))
-                val column = (((x - boundsLeft) / cellW).toInt()).coerceIn(0, 2)
-                val shown = suggestions.take(3)
-                if (x >= boundsLeft && column < shown.size) {
-                    callback?.onSuggestionClicked(shown[column])
+                // Same cell maths as the drawing code, so hit columns
+                // always line up with the visible suggestions.
+                val cellW = (boundsRight - boundsLeft - expandW - gearW) / 3f
+                if (cellW > 0f && x >= boundsLeft &&
+                    x < boundsLeft + cellW * 3f
+                ) {
+                    val column = ((x - boundsLeft) / cellW).toInt()
+                    val shown = suggestions.take(3)
+                    if (column in shown.indices) {
+                        callback?.onSuggestionClicked(shown[column])
+                    }
                 }
             }
             return true
@@ -566,44 +582,6 @@ class KeyboardView(context: Context) : View(context) {
             }
         }
 
-        // Bottom strip: globe (left) and microphone (right).
-        if (y >= bottomStripTop) {
-            activePointerId = event.getPointerId(0)
-            downX = x
-            downY = y
-            val boundsLeft = if (contentRightPx > contentLeftPx) {
-                contentLeftPx
-            } else {
-                0f
-            }
-            val boundsRight = if (contentRightPx > contentLeftPx) {
-                contentRightPx
-            } else {
-                width.toFloat()
-            }
-            pressedStrip = when {
-                x >= boundsLeft && x < boundsLeft + dp(80f) -> StripKey.GLOBE
-                x > boundsRight - dp(80f) && x <= boundsRight -> StripKey.MIC
-                else -> null
-            }
-            if (pressedStrip == StripKey.GLOBE) {
-                stripLongPressed = false
-                val runnable = Runnable {
-                    if (pressedStrip == StripKey.GLOBE && activePointerId != -1) {
-                        stripLongPressed = true
-                        cycleHandMode()
-                    }
-                }
-                stripLongPressRunnable = runnable
-                handler.postDelayed(runnable, 480L)
-            }
-            if (pressedStrip != null) {
-                haptic()
-                invalidate()
-            }
-            return true
-        }
-
         val pos = hitKey(x, y) ?: return true
         val def = rows[pos.row][pos.col]
         activePointerId = event.getPointerId(0)
@@ -613,7 +591,6 @@ class KeyboardView(context: Context) : View(context) {
         lastTrailY = y
         pressed = pos
         lastPressed = pos
-        pressedStrip = null
         cursorSliding = false
         slideConsumedPx = 0f
         swipeStarted = false
@@ -656,8 +633,6 @@ class KeyboardView(context: Context) : View(context) {
         val x = event.x
         val y = event.y
         if (activePointerId == -1) return
-
-        if (pressedStrip != null) return
 
         if (accentTriggered) {
             val key = accentKey ?: return
@@ -732,9 +707,6 @@ class KeyboardView(context: Context) : View(context) {
     private fun handleUp(event: MotionEvent, commit: Boolean) {
         cancelLongPressTimer()
         cancelDeleteRepeat()
-        stripLongPressRunnable?.let { handler.removeCallbacks(it) }
-        stripLongPressRunnable = null
-
         if (accentTriggered && commit) {
             val ch = accentOptions.getOrNull(accentSelected)
             if (ch != null) {
@@ -755,14 +727,6 @@ class KeyboardView(context: Context) : View(context) {
                 callback?.onWord(applyCaseToWord(decoded))
                 consumeShift()
             }
-        } else if (pressedStrip != null && commit) {
-            if (!stripLongPressed) {
-                if (pressedStrip == StripKey.GLOBE) {
-                    callback?.onGlobeKey()
-                } else {
-                    callback?.onMicKey()
-                }
-            }
         } else if (commit && pressed != null) {
             val upHit = hitKey(event.x, event.y)
             if (upHit == pressed) {
@@ -774,8 +738,6 @@ class KeyboardView(context: Context) : View(context) {
         accentKey = null
         accentOptions = emptyList()
         pressed = null
-        pressedStrip = null
-        stripLongPressed = false
         activePointerId = -1
         cursorSliding = false
         swipeStarted = false
@@ -820,8 +782,7 @@ class KeyboardView(context: Context) : View(context) {
                 rebuildRows()
             }
             KeyKind.EMOJI_KEY -> callback?.onEmojiKey()
-            KeyKind.GLOBE -> callback?.onGlobeKey()
-            KeyKind.MIC -> callback?.onMicKey()
+            KeyKind.SETTINGS_KEY -> callback?.onSettingsKey()
         }
         invalidate()
     }
@@ -918,19 +879,6 @@ class KeyboardView(context: Context) : View(context) {
         bubbleAnimator.start()
     }
 
-    private fun cycleHandMode() {
-        val next = when (handMode) {
-            HandMode.OFF -> HandMode.LEFT
-            HandMode.LEFT -> HandMode.RIGHT
-            HandMode.RIGHT -> HandMode.FLOAT
-            HandMode.FLOAT -> HandMode.OFF
-        }
-        handMode = next
-        callback?.onOneHandedModeChanged(next)
-        Haptics.doubleClick(this, settings?.hapticsEnabled ?: true)
-        invalidate()
-    }
-
     private fun haptic(strong: Boolean = false) {
         val effectiveStrong = strong || settings?.hapticStrength == 1
         Haptics.tick(this, effectiveStrong, settings?.hapticsEnabled ?: true)
@@ -991,9 +939,32 @@ class KeyboardView(context: Context) : View(context) {
         drawBubble(canvas)
     }
 
+    private fun drawGearIcon(canvas: Canvas, cx: Float, cy: Float) {
+        val r = dp(11f)
+        iconPaint.color = palette.muted
+        iconPaint.style = Paint.Style.STROKE
+        iconPaint.strokeWidth = dp(2.4f)
+        canvas.drawCircle(cx, cy, r * 0.66f, iconPaint)
+        iconPaint.strokeWidth = dp(1f)
+        fillPaint.color = palette.muted
+        for (i in 0 until 8) {
+            canvas.save()
+            canvas.translate(cx, cy)
+            canvas.rotate(i * 45f)
+            tmpRect.set(-r * 0.20f, -r * 1.18f, r * 0.20f, -r * 0.52f)
+            canvas.drawRoundRect(tmpRect, dp(1.6f), dp(1.6f), fillPaint)
+            canvas.restore()
+        }
+        fillPaint.color = palette.bg
+        canvas.drawCircle(cx, cy, r * 0.30f, fillPaint)
+        fillPaint.color = palette.muted
+        canvas.drawCircle(cx, cy, r * 0.13f, fillPaint)
+        fillPaint.color = palette.text
+    }
+
     private fun drawSuggestions(canvas: Canvas) {
-        if (!suggestionsEnabled) return
         val expandW = dp(46f)
+        val gearW = dp(46f)
         val boundsLeft = if (contentRightPx > contentLeftPx) {
             contentLeftPx
         } else {
@@ -1004,13 +975,15 @@ class KeyboardView(context: Context) : View(context) {
         } else {
             width.toFloat()
         }
-        val availW = boundsRight - boundsLeft - expandW
+        val gearCx = boundsRight - gearW / 2f
+        if (!suggestionsEnabled) {
+            drawGearIcon(canvas, gearCx, suggestionHeight / 2f)
+            return
+        }
+        val availW = boundsRight - boundsLeft - expandW - gearW
         val shown = suggestions.take(3)
         if (shown.isEmpty()) {
-            drawChevron(
-                canvas, boundsRight - expandW / 2f,
-                suggestionHeight / 2f, dp(9f)
-            )
+            drawGearIcon(canvas, gearCx, suggestionHeight / 2f)
             return
         }
         val cellW = availW / 3f
@@ -1032,9 +1005,10 @@ class KeyboardView(context: Context) : View(context) {
             drawCenteredText(canvas, word, cx, suggestionHeight / 2f, textPaint)
         }
         drawChevron(
-            canvas, boundsRight - expandW / 2f,
+            canvas, boundsRight - gearW - expandW / 2f,
             suggestionHeight / 2f, dp(9f)
         )
+        drawGearIcon(canvas, gearCx, suggestionHeight / 2f)
     }
 
     private fun drawExpandedSuggestions(canvas: Canvas) {
@@ -1108,7 +1082,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun isSpecial(def: KeyDef): Boolean = when (def.kind) {
         KeyKind.SHIFT, KeyKind.DELETE, KeyKind.MODE_NUMBERS,
         KeyKind.MODE_LETTERS, KeyKind.MODE_SYMBOLS_2,
-        KeyKind.EMOJI_KEY, KeyKind.GLOBE, KeyKind.MIC -> true
+        KeyKind.EMOJI_KEY, KeyKind.SETTINGS_KEY -> true
         KeyKind.ENTER -> !enterIsAction
         else -> false
     }
@@ -1136,8 +1110,7 @@ class KeyboardView(context: Context) : View(context) {
             KeyKind.SHIFT -> drawShiftIcon(canvas, cx, cy, dp(21f))
             KeyKind.DELETE -> drawDeleteIcon(canvas, cx, cy, dp(23f))
             KeyKind.EMOJI_KEY -> drawSmileyIcon(canvas, cx, cy, dp(11f))
-            KeyKind.GLOBE -> drawGlobeIcon(canvas, cx, cy, dp(11f))
-            KeyKind.MIC -> drawMicIcon(canvas, cx, cy)
+            KeyKind.SETTINGS_KEY -> drawGearIcon(canvas, cx, cy)
             KeyKind.SPACE -> {
                 if (def.label.isNotEmpty()) {
                     textPaint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -1245,28 +1218,6 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawArc(tmpRect, 15f, 150f, false, iconPaint)
     }
 
-    private fun drawGlobeIcon(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
-        iconPaint.color = palette.muted
-        iconPaint.style = Paint.Style.STROKE
-        canvas.drawCircle(cx, cy, radius, iconPaint)
-        tmpRect.set(cx - radius * 0.48f, cy - radius, cx + radius * 0.48f, cy + radius)
-        canvas.drawOval(tmpRect, iconPaint)
-        canvas.drawLine(cx - radius, cy, cx + radius, cy, iconPaint)
-    }
-
-    private fun drawMicIcon(canvas: Canvas, cx: Float, cy: Float) {
-        val color = if (pressedStrip == StripKey.MIC) palette.text else palette.muted
-        iconFillPaint.color = color
-        tmpRect.set(cx - dp(3.4f), cy - dp(10f), cx + dp(3.4f), cy + dp(2f))
-        canvas.drawRoundRect(tmpRect, dp(3.4f), dp(3.4f), iconFillPaint)
-        iconPaint.color = color
-        iconPaint.style = Paint.Style.STROKE
-        tmpRect.set(cx - dp(8f), cy - dp(4f), cx + dp(8f), cy + dp(10f))
-        canvas.drawArc(tmpRect, 0f, 180f, false, iconPaint)
-        canvas.drawLine(cx, cy + dp(8f), cx, cy + dp(12f), iconPaint)
-        canvas.drawLine(cx - dp(5f), cy + dp(12f), cx + dp(5f), cy + dp(12f), iconPaint)
-    }
-
     private fun drawBottomStrip(canvas: Canvas) {
         val cy = bottomStripTop + bottomStripHeight / 2f
         val boundsLeft = if (contentRightPx > contentLeftPx) {
@@ -1279,16 +1230,9 @@ class KeyboardView(context: Context) : View(context) {
         } else {
             width.toFloat()
         }
-        val saved = iconPaint.color
-        iconPaint.color = if (pressedStrip == StripKey.GLOBE) {
-            palette.text
-        } else {
-            palette.muted
-        }
-        drawGlobeIcon(canvas, boundsLeft + dp(34f), cy, dp(11f))
-        iconPaint.color = saved
-        drawMicIcon(canvas, boundsRight - dp(34f), cy)
-        // Slim gesture pill, centred within the keyboard content.
+        // Slim gesture pill, centred within the keyboard content. The
+        // globe/microphone buttons are gone — language, voice and every
+        // other control live behind the gear in the suggestion bar.
         val pillCx = (boundsLeft + boundsRight) / 2f
         fillPaint.color = palette.muted
         fillPaint.alpha = 140

@@ -30,29 +30,35 @@ in the picker even on Android 8, whose system font long predates them.
   - One-shot shift, double-tap shift for caps lock, delete auto-repeat
   - Slide on the spacebar to move the cursor
   - Swipe typing (QuickPath style) decoded on-device
-  - Suggestion bar with expand chevron, autocorrect on space
+  - Suggestion bar with expand chevron and a gear button, autocorrect on space
+  - One gear panel beside the suggestions controls everything: language,
+    one-handed/floating placement, keyboard length (live −/+ stepper),
+    size, number row, voice typing, clipboard history and emoji search
   - Haptics on every key, stronger tick for enter/caps lock
-- **Latest emojis on old Android** — Unicode 15.1 and selected 16.0
-  emojis included. The picker renders bundled Twemoji PNGs / Noto
-  Color Emoji font; inserted text is standard Unicode, so modern
-  receivers (WhatsApp, Telegram, browsers…) render it natively.
+- **Latest emojis on old Android** — the picker renders with the bundled
+  Noto Color Emoji font (fetched from the googlefonts/noto-emoji repo at
+  build time), falling back to bundled Twemoji PNGs for glyphs the font
+  lacks; inserted text is standard Unicode, so modern receivers
+  (WhatsApp, Telegram, browsers…) render it natively.
 - **Field-aware** — no suggestions or autocorrect in password fields,
   action-key labels (`search`, `go`, `done`, `next`) follow the editor,
   numeric fields open the numbers page.
-- **Voice typing** mic key using the system speech recognizer.
+- **Voice typing** from the gear panel, using the system speech recognizer.
 - **Built-in calculator** — type any sum (`200+10%`, `20% of 300`,
   `sqrt(256)`) and the exact answer appears in the suggestion bar;
   tap it to insert `= 220`. Exact decimal arithmetic, calculator-style
   percentages, implicit multiplication.
 - **One-handed & floating modes** — shrink the keyboard to the left or
-  right thumb, or float it anywhere; long-press the globe key to cycle.
-- **Adaptive size** — key heights, gaps and bars scale with screen size
-  and orientation, with a Small/Default/Large setting.
+  right thumb, or float it anywhere; cycle from the gear panel.
+- **Adaptive size & length** — key heights, gaps and bars scale with
+  screen size and orientation; overall size (Small/Default/Large) and
+  keyboard length (85–135%, live stepper in the gear panel) are yours
+  to dial in. The app dashboard previews the result live.
 - **Emoji skin tones that stick** — pick a default tone once; every
   skin-tone emoji in the picker is recoloured to match, in every
   session.
 - **Clipboard history** — copied text is kept on-device (pinned clips
-  survive), insert any of it from the globe menu. Sensitive clips
+  survive), insert any of it from the gear panel. Sensitive clips
   flagged by other apps are never stored.
 - **Shortcuts** — your own expansions (`addr` → your address) in
   Settings → Your data, expanded the moment you finish the word.
@@ -91,10 +97,11 @@ System emoji fonts are part of the OS: Android 8 ships an old set, which
 is why new emojis show as boxes there. Zelvi sidesteps that inside its
 own picker:
 
-1. `tools/fetch_emoji_assets.py` downloads Twemoji 72×72 PNGs
-   (CC-BY 4.0, licence copied next to them) and the Noto Color Emoji
-   font (OFL-1.1) into `assets/emoji/` and `assets/fonts/`.
-2. The picker draws PNG → bundled font → system font, in that order.
+1. `tools/fetch_emoji_assets.py` downloads the Noto Color Emoji TTF
+   from the googlefonts/noto-emoji repo (OFL-1.1) and Twemoji 72×72
+   PNGs (CC-BY 4.0, licence copied next to them) into `assets/fonts/`
+   and `assets/emoji/`. Google Fonts is the fallback font source.
+2. The picker draws bundled Noto font → bundled PNG → system font.
 3. Tapping inserts standard Unicode text via `InputConnection`, so the
    receiving app (most modern chat apps ship their own emoji renderer)
    displays it correctly.
