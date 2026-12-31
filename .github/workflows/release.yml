@@ -193,5 +193,5 @@ jobs:
             echo "Creating release $VERSION and attaching the renamed universal APK."
             gh release create "$VERSION" dist/* "${FLAGS[@]}"
           fi
-          gh release view "$VERSION" --json url,title,tagName --jq '"Release: \(.url)"' \
+          gh release view "$VERSION" --json url,name,tagName --jq '"Release: \(.url)"' \
             || echo "Release $VERSION published (API view still propagating)."
