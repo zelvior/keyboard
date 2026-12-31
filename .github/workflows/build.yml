@@ -45,7 +45,28 @@ jobs:
       - name: Build and test
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --stacktrace
+          set +e
+          ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease \
+            --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/build.log"
+          GRADLE_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$GRADLE_STATUS" -ne 0 ]; then
+            echo "## Build errors" >> "$GITHUB_STEP_SUMMARY"
+            {
+              grep -E "^e: |^error:|Execution failed|What went wrong|Lint found|FAILED" \
+                "$RUNNER_TEMP/build.log" | head -60 || true
+            } >> "$RUNNER_TEMP/errors.txt" || true
+            {
+              echo '```text'
+              cat "$RUNNER_TEMP/errors.txt" 2>/dev/null || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            while IFS= read -r line; do
+              CLEAN=$(echo "$line" | sed 's|.*/||' | tr -d '\r' | cut -c1-400)
+              echo "::error::$CLEAN"
+            done < "$RUNNER_TEMP/errors.txt"
+            exit "$GRADLE_STATUS"
+          fi
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
