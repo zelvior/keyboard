@@ -163,7 +163,18 @@ object LanguageData {
         '?' to "¿",
         '-' to "–—",
         '\'' to "‘’`´^",
-        ' ' to ".,?!:;…"
+        ' ' to ".,?!:;…",
+        // Number keys: long-press shows the small symbol versions.
+        '1' to "!@#$%^&*(",
+        '2' to "~!@#$%^&*(",
+        '3' to "#$%^&*()!@",
+        '4' to "$%^&*()!@#",
+        '5' to "%^&*()!@#$",
+        '6' to "^&*()!@#$%",
+        '7' to "&*()!@#$%^",
+        '8' to "*()!@#$%^&",
+        '9' to "()!@#$%^&*",
+        '0' to "~`!@#$%^&*"
     )
 
     fun alternativesFor(ch: Char): List<Char> {

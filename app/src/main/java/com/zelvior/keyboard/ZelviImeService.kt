@@ -28,6 +28,7 @@ import com.zelvior.keyboard.engine.Dictionary
 import com.zelvior.keyboard.engine.HandMode
 import com.zelvior.keyboard.engine.LanguageData
 import com.zelvior.keyboard.engine.MathEngine
+import com.zelvior.keyboard.ui.ControlPanelView
 import com.zelvior.keyboard.ui.EmojiKeyboardView
 import com.zelvior.keyboard.ui.KeyboardCallback
 import com.zelvior.keyboard.ui.KeyboardView
@@ -49,7 +50,9 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
     private var rootView: FrameLayout? = null
     private var keyboardView: KeyboardView? = null
     private var emojiView: EmojiKeyboardView? = null
+    private var panelView: ControlPanelView? = null
     private var showingEmoji = false
+    private var showingPanel = false
 
     private var currentEditorInfo: EditorInfo? = null
     private var fieldSuggestionsEnabled = true
@@ -106,6 +109,54 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         }
         emojiView = emoji
 
+        val panel = ControlPanelView(this).apply {
+            onClose = { showLetters() }
+            onLanguagePicked = { id ->
+                settings.languageId = id
+                loadDictionaryAsync(id)
+                applyThemeAndPack()
+                updateSuggestions()
+            }
+            onHandModeCycled = {
+                val order = listOf(
+                    HandMode.OFF, HandMode.LEFT, HandMode.RIGHT, HandMode.FLOAT
+                )
+                settings.handMode =
+                    order[(order.indexOf(settings.handMode) + 1) % order.size]
+                applyThemeAndPack()
+            }
+            onLengthDelta = { delta ->
+                settings.keyboardLengthScale =
+                    settings.keyboardLengthScale + delta
+                keyboardView?.refreshAdaptiveMetrics()
+            }
+            onSizeCycled = {
+                settings.keyboardScale = when {
+                    settings.keyboardScale < 0.95f -> 1.0f
+                    settings.keyboardScale < 1.05f -> 1.1f
+                    else -> 0.9f
+                }
+                applyThemeAndPack()
+            }
+            onNumberRowToggled = {
+                settings.numberRowEnabled = !settings.numberRowEnabled
+                applyThemeAndPack()
+            }
+            onVoiceToggle = {
+                showLetters()
+                toggleVoice()
+            }
+            onClipboardPicked = { text ->
+                currentInputConnection?.commitText(text, 1)
+                showLetters()
+                afterTextChange()
+            }
+            onEmojiSearch = { launchEmojiSearch() }
+            onOpenSettings = { openSettings() }
+            voiceActiveProvider = { voiceActive }
+        }
+        panelView = panel
+
         root.addView(
             keyboard,
             FrameLayout.LayoutParams(
@@ -122,7 +173,16 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
                 Gravity.BOTTOM
             )
         )
+        root.addView(
+            panel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        )
         emoji.visibility = View.GONE
+        panel.visibility = View.GONE
         rootView = root
         applyThemeAndPack()
         return root
@@ -133,7 +193,7 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         currentEditorInfo = info
         applyThemeAndPack()
         configureForField(info)
-        showLetters(updateWindow = false)
+        showLetters()
 
         keyboardView?.let { keyboard ->
             val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
@@ -236,6 +296,7 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         keyboard.numberRowEnabled = settings.numberRowEnabled
         keyboard.refreshAdaptiveMetrics()
         emojiView?.dark = dark
+        panelView?.dark = dark
         emojiView?.defaultSkinTone = settings.defaultSkinTone
     }
 
@@ -375,7 +436,7 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
     }
 
     override fun onSettingsKey() {
-        showControlPanel()
+        showPanel()
     }
 
     override fun onOneHandedModeChanged(mode: HandMode) {
@@ -511,7 +572,7 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
 
     private fun updateSuggestions() {
         val keyboard = keyboardView ?: return
-        if (!fieldSuggestionsEnabled || showingEmoji) {
+        if (!fieldSuggestionsEnabled || showingEmoji || showingPanel) {
             keyboard.suggestions = emptyList()
             pendingMath = null
             return
@@ -561,24 +622,56 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
 
     // -- emoji / language pages ------------------------------------------------------
 
+    /** Sizes an overlay page (emoji / panel) to the keyboard's height. */
+    private fun sizePageToKeyboard(view: View) {
+        val h = keyboardView?.height ?: 0
+        if (h <= 0) return
+        view.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, h, Gravity.BOTTOM
+        )
+    }
+
     private fun showEmoji() {
         val root = rootView ?: return
+        val emoji = emojiView ?: return
+        sizePageToKeyboard(emoji)
         showingEmoji = true
+        showingPanel = false
         keyboardView?.visibility = View.GONE
-        emojiView?.visibility = View.VISIBLE
-        emojiView?.refreshRecents()
+        panelView?.visibility = View.GONE
+        emoji.visibility = View.VISIBLE
+        emoji.refreshRecents()
+        // NOTE: no setInputView(root) here — the root is already the
+        // input view, and re-setting it restarted the input session
+        // (onStartInputView flipped straight back to letters, making
+        // the emoji page flash for a split second and close).
         root.requestLayout()
-        setInputView(root)
         updateSuggestions()
     }
 
-    private fun showLetters(updateWindow: Boolean = true) {
+    /** Control panel shown inside the keyboard window, sized like the keys. */
+    private fun showPanel() {
+        val root = rootView ?: return
+        val panel = panelView ?: return
+        sizePageToKeyboard(panel)
+        showingEmoji = false
+        showingPanel = true
+        keyboardView?.visibility = View.GONE
+        emojiView?.visibility = View.GONE
+        panel.dark = settings.isDark(this)
+        panel.visibility = View.VISIBLE
+        panel.refresh()
+        root.requestLayout()
+    }
+
+    private fun showLetters() {
         val root = rootView ?: return
         showingEmoji = false
+        showingPanel = false
         emojiView?.visibility = View.GONE
+        panelView?.visibility = View.GONE
         keyboardView?.visibility = View.VISIBLE
         root.requestLayout()
-        if (updateWindow) setInputView(root)
     }
 
     private fun insertEmoji(emoji: String) {
@@ -628,306 +721,6 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
                 settings.addClipboardHistory(trimmed.take(2000))
             }
         } catch (_: Exception) {
-        }
-    }
-
-    private fun showClipboardHistory() {
-        val pinned = settings.pinnedClips()
-        val history = settings.clipboardHistory().filter { it !in pinned }
-        val all = pinned + history
-        if (all.isEmpty()) {
-            Toast.makeText(
-                this,
-                "Clipboard history is empty — copy some text first",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
-        val labels = all.mapIndexed { index, text ->
-            val prefix = if (index < pinned.size) "📌 " else ""
-            prefix + text.replace("\n", " ").take(70)
-        }.toTypedArray()
-        try {
-            AlertDialog.Builder(this)
-                .setTitle("Clipboard history")
-                .setItems(labels) { dialog, which ->
-                    dialog.dismiss()
-                    showClipboardItem(all[which])
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun showClipboardItem(text: String) {
-        val pinned = text in settings.pinnedClips()
-        val options = arrayOf(
-            "Insert text",
-            if (pinned) "Unpin" else "Pin",
-            "Remove"
-        )
-        try {
-            AlertDialog.Builder(this)
-                .setTitle(text.replace("\n", " ").take(80))
-                .setItems(options) { dialog, which ->
-                    dialog.dismiss()
-                    when (which) {
-                        0 -> {
-                            currentInputConnection?.commitText(text, 1)
-                            afterTextChange()
-                        }
-                        1 -> {
-                            val nowPinned = settings.togglePinClip(text)
-                            Toast.makeText(
-                                this,
-                                if (nowPinned) "Pinned" else "Unpinned",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                        else -> {
-                            settings.removeClipboardEntry(text)
-                            Toast.makeText(
-                                this, "Removed", Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        } catch (_: Exception) {
-        }
-    }
-
-    /**
-     * The single control panel behind the gear button beside the
-     * suggestions: language, placement, keyboard length (live stepper),
-     * voice, clipboard, emoji search and full settings.
-     */
-    private fun showControlPanel() {
-        val dark = settings.isDark(this)
-        val textColor = if (dark) 0xFFFFFFFF.toInt() else 0xFF111318.toInt()
-        val subColor = if (dark) 0xFFAEAEB2.toInt() else 0xFF6E6E73.toInt()
-        val density = resources.displayMetrics.density
-        fun pdp(v: Float): Int = (v * density).toInt()
-
-        fun handLabel(): String = when (settings.handMode) {
-            HandMode.OFF -> "Off"
-            HandMode.LEFT -> "Left-handed"
-            HandMode.RIGHT -> "Right-handed"
-            HandMode.FLOAT -> "Floating"
-        }
-
-        fun sizeLabel(): String = when {
-            settings.keyboardScale < 0.95f -> "Small"
-            settings.keyboardScale > 1.05f -> "Large"
-            else -> "Default"
-        }
-
-        fun lengthLabel(): String =
-            "${(settings.keyboardLengthScale * 100).roundToInt()}%"
-
-        var dialogRef: AlertDialog? = null
-        fun tick() {
-            keyboardView?.let { Haptics.tick(it, strong = true) }
-        }
-
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, pdp(6f), 0, pdp(6f))
-        }
-
-        // Generic "title .. value" row; tapping runs [onTap] which may
-        // refresh the value label.
-        fun valueRow(
-            title: String,
-            value: () -> String,
-            onTap: (TextView) -> Unit
-        ): TextView {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = pdp(52f)
-                setPadding(pdp(20f), 0, pdp(20f), 0)
-            }
-            val titleView = TextView(this).apply {
-                text = title
-                textSize = 16f
-                setTextColor(textColor)
-            }
-            val valueView = TextView(this).apply {
-                text = value()
-                textSize = 15f
-                setTextColor(subColor)
-                gravity = Gravity.END
-            }
-            row.addView(
-                titleView,
-                LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-                )
-            )
-            row.addView(
-                valueView,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            )
-            row.setOnClickListener { onTap(valueView) }
-            box.addView(row)
-            return valueView
-        }
-
-        valueRow("Language", {
-            val pack = LanguageData.byId(settings.languageId)
-            "${pack.nativeName} ›"
-        }) {
-            dialogRef?.dismiss()
-            showLanguageChooser()
-        }
-
-        valueRow("One-handed & floating", { handLabel() }) { valueView ->
-            val order = listOf(
-                HandMode.OFF, HandMode.LEFT, HandMode.RIGHT, HandMode.FLOAT
-            )
-            val next = order[(order.indexOf(settings.handMode) + 1) %
-                order.size]
-            settings.handMode = next
-            applyThemeAndPack()
-            valueView.text = handLabel()
-            tick()
-        }
-
-        // Keyboard length stepper: edits live, persists immediately.
-        run {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = pdp(52f)
-                setPadding(pdp(20f), 0, pdp(12f), 0)
-            }
-            val titleView = TextView(this).apply {
-                text = "Keyboard length"
-                textSize = 16f
-                setTextColor(textColor)
-            }
-            val valueView = TextView(this).apply {
-                text = lengthLabel()
-                textSize = 15f
-                setTextColor(subColor)
-                gravity = Gravity.CENTER
-                minWidth = pdp(56f)
-            }
-            fun stepButton(symbol: String, delta: Float): TextView =
-                TextView(this).apply {
-                    text = symbol
-                    textSize = 22f
-                    setTextColor(textColor)
-                    gravity = Gravity.CENTER
-                    minWidth = pdp(48f)
-                    minimumHeight = pdp(48f)
-                    setOnClickListener {
-                        settings.keyboardLengthScale =
-                            (settings.keyboardLengthScale + delta)
-                                .coerceIn(0.85f, 1.35f)
-                        valueView.text = lengthLabel()
-                        keyboardView?.refreshAdaptiveMetrics()
-                        tick()
-                    }
-                }
-            row.addView(
-                titleView,
-                LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-                )
-            )
-            row.addView(stepButton("−", -0.05f))
-            row.addView(valueView)
-            row.addView(stepButton("+", 0.05f))
-            box.addView(row)
-        }
-
-        valueRow("Keyboard size", { sizeLabel() }) { valueView ->
-            settings.keyboardScale = when {
-                settings.keyboardScale < 0.95f -> 1.0f
-                settings.keyboardScale < 1.05f -> 1.1f
-                else -> 0.9f
-            }
-            applyThemeAndPack()
-            valueView.text = sizeLabel()
-            tick()
-        }
-
-        valueRow("Number row", {
-            if (settings.numberRowEnabled) "On" else "Off"
-        }) { valueView ->
-            settings.numberRowEnabled = !settings.numberRowEnabled
-            applyThemeAndPack()
-            valueView.text = if (settings.numberRowEnabled) "On" else "Off"
-            tick()
-        }
-
-        valueRow("Voice typing", {
-            if (voiceActive) "Listening…" else "Start ›"
-        }) {
-            dialogRef?.dismiss()
-            toggleVoice()
-        }
-
-        valueRow("Clipboard history", { "›" }) {
-            dialogRef?.dismiss()
-            showClipboardHistory()
-        }
-
-        valueRow("Search emoji", { "›" }) {
-            dialogRef?.dismiss()
-            launchEmojiSearch()
-        }
-
-        valueRow("Full settings", { "›" }) {
-            dialogRef?.dismiss()
-            openSettings()
-        }
-
-        try {
-            dialogRef = AlertDialog.Builder(this)
-                .setTitle("Keyboard controls")
-                .setView(box)
-                .setNegativeButton("Close", null)
-                .show()
-        } catch (_: Exception) {
-            openSettings()
-        }
-    }
-
-    private fun showLanguageChooser() {
-        val packs = LanguageData.packs
-        val labels = packs.mapIndexed { index, pack ->
-            val check = if (pack.id == settings.languageId) "✓ " else "   "
-            "${check}${pack.nativeName} (${pack.displayName})"
-        }.toTypedArray()
-        val current = packs.indexOfFirst { it.id == settings.languageId }
-            .coerceAtLeast(0)
-        try {
-            AlertDialog.Builder(this)
-                .setTitle("Keyboard language")
-                .setSingleChoiceItems(labels, current) { dialog, which ->
-                    val pack = packs[which]
-                    settings.languageId = pack.id
-                    loadDictionaryAsync(pack.id)
-                    applyThemeAndPack()
-                    keyboardView?.let { Haptics.tick(it, strong = true) }
-                    updateSuggestions()
-                    dialog.dismiss()
-                }
-                .setNegativeButton("Back") { dialog, _ ->
-                    dialog.dismiss()
-                    showControlPanel()
-                }
-                .show()
-        } catch (_: Exception) {
-            openSettings()
         }
     }
 

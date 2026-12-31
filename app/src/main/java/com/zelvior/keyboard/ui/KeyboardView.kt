@@ -140,6 +140,9 @@ class KeyboardView(context: Context) : View(context) {
 
     // touch state
     private var activePointerId = -1
+
+    /** Second-thumb touches awaiting their own tap commit (fast typing). */
+    private val pendingPointers = HashMap<Int, Pair<KeyPos, Long>>()
     private var downX = 0f
     private var downY = 0f
     private var pressed: KeyPos? = null
@@ -260,6 +263,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private val bubblePath = Path()
+    private val gearPath = Path()
     private val iconPath = Path()
     private val trailPath = Path()
     private val tmpRect = RectF()
@@ -494,6 +498,10 @@ class KeyboardView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> return handleDown(event)
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                handleSecondaryDown(event)
+                return true
+            }
             MotionEvent.ACTION_MOVE -> {
                 if (event.getPointerId(event.actionIndex) == activePointerId ||
                     activePointerId == -1
@@ -502,16 +510,78 @@ class KeyboardView(context: Context) : View(context) {
                 }
                 return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_POINTER_UP -> {
+                val id = event.getPointerId(event.actionIndex)
+                if (pendingPointers.containsKey(id)) {
+                    handleSecondaryUp(event)
+                } else if (id == activePointerId) {
+                    handleUp(event, commit = true)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
                 if (activePointerId == -1 ||
                     event.getPointerId(event.actionIndex) == activePointerId
                 ) {
-                    handleUp(event, event.actionMasked == MotionEvent.ACTION_UP)
+                    handleUp(event, commit = true)
+                }
+                pendingPointers.clear()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pendingPointers.clear()
+                if (activePointerId == -1 ||
+                    event.getPointerId(event.actionIndex) == activePointerId
+                ) {
+                    handleUp(event, commit = false)
                 }
                 return true
             }
         }
         return false
+    }
+
+    /**
+     * A second thumb landing while the first is still down. Fast typers
+     * alternate thumbs without fully lifting; ignoring these touches is
+     * what made keys feel sticky and drop characters.
+     */
+    private fun handleSecondaryDown(event: MotionEvent) {
+        if (accentTriggered || swipeStarted) return
+        val index = event.actionIndex
+        val x = event.getX(index)
+        val y = event.getY(index)
+        if (y < suggestionHeight) return
+        val pos = hitKey(x, y) ?: return
+        val def = rows[pos.row][pos.col]
+        // Spacebar cursor-sliding is primary-thumb only.
+        if (def.kind == KeyKind.SPACE) return
+        pendingPointers[event.getPointerId(index)] =
+            pos to System.currentTimeMillis()
+        haptic()
+        playKeySound()
+    }
+
+    private fun handleSecondaryUp(event: MotionEvent) {
+        val id = event.getPointerId(event.actionIndex)
+        val (pos, downAt) = pendingPointers.remove(id) ?: return
+        if (System.currentTimeMillis() - downAt > 400L) return
+        val x = event.getX(event.actionIndex)
+        val y = event.getY(event.actionIndex)
+        if (withinExpanded(pos, x, y, dp(10f))) {
+            activate(pos)
+        }
+        invalidate()
+    }
+
+    /** True when (x, y) lies within the key rect grown by [slop]. */
+    private fun withinExpanded(
+        pos: KeyPos, x: Float, y: Float, slop: Float
+    ): Boolean {
+        val row = rects.getOrNull(pos.row) ?: return false
+        val rect = row.getOrNull(pos.col) ?: return false
+        return x >= rect.left - slop && x <= rect.right + slop &&
+            y >= rect.top - slop && y <= rect.bottom + slop
     }
 
     private fun handleDown(event: MotionEvent): Boolean {
@@ -602,7 +672,7 @@ class KeyboardView(context: Context) : View(context) {
         if (def.kind == KeyKind.LETTER) {
             swipeVisited.append(def.label.lowercase())
             if ((settings?.popupEnabled ?: true) && def.label.length == 1 &&
-                def.label[0].isLetter()
+                def.label[0].isLetterOrDigit()
             ) {
                 popupPos = pos
                 popupChar = casedChar(def.label[0])
@@ -729,7 +799,11 @@ class KeyboardView(context: Context) : View(context) {
             }
         } else if (commit && pressed != null) {
             val upHit = hitKey(event.x, event.y)
-            if (upHit == pressed) {
+            // Fast typers regularly lift a few px off the target key;
+            // commit the pressed key when the lift lands on or near it.
+            if (upHit == pressed ||
+                withinExpanded(pressed!!, event.x, event.y, dp(10f))
+            ) {
                 activate(pressed!!)
             }
         }
@@ -940,25 +1014,36 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun drawGearIcon(canvas: Canvas, cx: Float, cy: Float) {
-        val r = dp(11f)
-        iconPaint.color = palette.muted
-        iconPaint.style = Paint.Style.STROKE
-        iconPaint.strokeWidth = dp(2.4f)
-        canvas.drawCircle(cx, cy, r * 0.66f, iconPaint)
-        iconPaint.strokeWidth = dp(1f)
-        fillPaint.color = palette.muted
+        // Filled cog: eight trapezoid teeth around a punched hub.
+        val r = dp(12f)
+        val rootR = r * 0.82f
+        val tipR = r * 1.10f
+        val halfTooth = 0.34f
+        val halfTip = 0.16f
+        gearPath.reset()
         for (i in 0 until 8) {
-            canvas.save()
-            canvas.translate(cx, cy)
-            canvas.rotate(i * 45f)
-            tmpRect.set(-r * 0.20f, -r * 1.18f, r * 0.20f, -r * 0.52f)
-            canvas.drawRoundRect(tmpRect, dp(1.6f), dp(1.6f), fillPaint)
-            canvas.restore()
+            val c = (i * (Math.PI * 2.0 / 8.0) - Math.PI / 2.0).toFloat()
+            val angles = floatArrayOf(
+                c - halfTooth, c - halfTip, c + halfTip, c + halfTooth
+            )
+            val radii = floatArrayOf(rootR, tipR, tipR, rootR)
+            for (j in 0 until 4) {
+                val px = cx + radii[j] * Math.cos(angles[j].toDouble()).toFloat()
+                val py = cy + radii[j] * Math.sin(angles[j].toDouble()).toFloat()
+                if (i == 0 && j == 0) {
+                    gearPath.moveTo(px, py)
+                } else {
+                    gearPath.lineTo(px, py)
+                }
+            }
         }
-        fillPaint.color = palette.bg
-        canvas.drawCircle(cx, cy, r * 0.30f, fillPaint)
+        gearPath.close()
         fillPaint.color = palette.muted
-        canvas.drawCircle(cx, cy, r * 0.13f, fillPaint)
+        canvas.drawPath(gearPath, fillPaint)
+        fillPaint.color = palette.bg
+        canvas.drawCircle(cx, cy, r * 0.44f, fillPaint)
+        fillPaint.color = palette.muted
+        canvas.drawCircle(cx, cy, r * 0.19f, fillPaint)
         fillPaint.color = palette.text
     }
 
