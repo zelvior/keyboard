@@ -7,7 +7,8 @@ Downloads (stdlib only, no pip installs needed):
      e.g. assets/emoji/1f600.png, assets/emoji/1f468-200d-1f4bb.png
   2. Noto Color Emoji font -> app/src/main/assets/fonts/NotoColorEmoji.ttf
 
-The picker prefers the PNGs, then the bundled font, then the system font.
+The picker prefers the bundled Noto font, then the PNGs, then the
+system font.
 Inserted text is always standard Unicode, so receiving apps render it
 with their own emoji engine.
 
@@ -78,7 +79,40 @@ def fetch_twemoji() -> int:
     return count
 
 
+NOTO_REPO_TTF = (
+    "https://raw.githubusercontent.com/googlefonts/noto-emoji/"
+    "main/2D/fonts/NotoColorEmoji.ttf"
+)
+
+
+def _is_sfnt(data: bytes) -> bool:
+    return data[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true")
+
+
 def fetch_noto_font() -> bool:
+    # Primary source: the Noto Color Emoji TTF maintained in the
+    # googlefonts/noto-emoji repo (always the newest emoji set, a single
+    # ~10 MB CBDT font). Fall back to Google Fonts below.
+    try:
+        print("Downloading Noto Color Emoji font (noto-emoji repo) ...")
+        candidate = download(NOTO_REPO_TTF)
+        if _is_sfnt(candidate):
+            FONT_DIR.mkdir(parents=True, exist_ok=True)
+            FONT_PATH.write_bytes(candidate)
+            print(
+                f"Noto Color Emoji: {len(candidate) / 1_000_000:.1f} MB "
+                f"-> {FONT_PATH}"
+            )
+            _write_font_license()
+            return True
+        print("WARNING: repo font is not TTF; falling back", file=sys.stderr)
+    except Exception as error:  # noqa: BLE001
+        print(
+            f"WARNING: could not download repo font ({error}); "
+            "falling back to Google Fonts",
+            file=sys.stderr,
+        )
+
     # Google Fonts serves woff2 subsets to modern browser UAs and a single
     # TTF to old/no UAs. Android needs the TTF (sfnt) flavour, so ask with
     # legacy user agents and only accept a real .ttf URL.
@@ -117,6 +151,11 @@ def fetch_noto_font() -> bool:
     FONT_DIR.mkdir(parents=True, exist_ok=True)
     FONT_PATH.write_bytes(data)
     print(f"Noto Color Emoji: {len(data) / 1_000_000:.1f} MB -> {FONT_PATH}")
+    _write_font_license()
+    return True
+
+
+def _write_font_license() -> None:
 
     # Best effort: fetch the OFL licence text to ship next to the font.
     licence = None

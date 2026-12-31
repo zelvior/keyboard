@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
@@ -22,10 +23,12 @@ import kotlin.math.roundToInt
 /**
  * Scrollable emoji grid.
  *
- * Cells are drawn from bundled Twemoji PNGs when available
- * (tools/fetch_emoji_assets.py), then from a bundled colour emoji font,
- * and only then from the system font. The first two paths are what make
- * the newest emojis visible inside the picker on old Android versions.
+ * Cells are drawn with the bundled Noto Color Emoji font
+ * (tools/fetch_emoji_assets.py) whenever that font has the glyph;
+ * bundled Twemoji PNGs are the fallback for anything the font lacks,
+ * and only then the system font. This keeps the picker looking like
+ * Google's emoji set everywhere, and makes the newest emojis visible
+ * on old Android versions too.
  * The text inserted into other apps is always standard Unicode.
  */
 class EmojiPickerView(context: Context) : View(context) {
@@ -328,20 +331,61 @@ class EmojiPickerView(context: Context) : View(context) {
         } else {
             entry.emoji
         }
-        val bitmap = emojiBitmap(shown)
+        val size = minOf(rect.width(), rect.height()) * 0.78f
+        drawEmojiGlyph(canvas, shown, rect.centerX(), rect.centerY(), size)
+    }
+
+    /**
+     * Renders one emoji centred at ([cx], [cy]) inside a [size] box:
+     * bundled Noto Color Emoji font first (when it actually has the
+     * glyph), then a bundled Twemoji PNG, then the system font.
+     */
+    private fun drawEmojiGlyph(
+        canvas: Canvas, emoji: String, cx: Float, cy: Float, size: Float
+    ) {
+        val face = emojiTypeface()
+        if (face !== Typeface.DEFAULT) {
+            textPaint.typeface = face
+            textPaint.textSize = emojiTextSize(size)
+            if (fontHasGlyph(emoji)) {
+                val metrics = textPaint.fontMetrics
+                val baseline = cy - (metrics.ascent + metrics.descent) / 2f
+                canvas.drawText(emoji, cx, baseline, textPaint)
+                return
+            }
+        }
+        val bitmap = emojiBitmap(emoji)
         if (bitmap != null) {
-            val size = minOf(rect.width(), rect.height()) * 0.78f
-            val left = rect.centerX() - size / 2f
-            val top = rect.centerY() - size / 2f
-            val dst = RectF(left, top, left + size, top + size)
+            val dst = RectF(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f)
             canvas.drawBitmap(bitmap, null, dst, fillPaint)
             return
         }
-        textPaint.typeface = emojiTypeface()
-        textPaint.textSize = rect.width() * 0.62f
+        textPaint.typeface = Typeface.DEFAULT
+        textPaint.textSize = emojiTextSize(size)
         val metrics = textPaint.fontMetrics
-        val baseline = rect.centerY() - (metrics.ascent + metrics.descent) / 2f
-        canvas.drawText(shown, rect.centerX(), baseline, textPaint)
+        val baseline = cy - (metrics.ascent + metrics.descent) / 2f
+        canvas.drawText(emoji, cx, baseline, textPaint)
+    }
+
+    private fun emojiTextSize(size: Float): Float = size * 1.05f
+
+    /**
+     * True when the currently set typeface has a glyph for the emoji's
+     * first code point. Checking the whole cluster is unreliable for
+     * ZWJ/flag sequences (the font composes them from parts), so the
+     * base character is the right gate. Always true pre-API 23, where
+     * [Paint.hasGlyph] does not exist yet.
+     */
+    private fun fontHasGlyph(emoji: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        if (emoji.isEmpty()) return false
+        val first = emoji.codePointAt(0)
+        val base = emoji.substring(0, Character.charCount(first))
+        return try {
+            textPaint.hasGlyph(base)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun drawToneStrip(canvas: Canvas) {
@@ -365,15 +409,7 @@ class EmojiPickerView(context: Context) : View(context) {
             // Preview the toned emoji inside the selected circle.
             if (index == toneSelected) {
                 val toned = EmojiData.withSkinTone(entry.emoji, index)
-                val bitmap = emojiBitmap(toned)
-                if (bitmap != null) {
-                    val s = diameter * 0.62f
-                    canvas.drawBitmap(
-                        bitmap, null,
-                        RectF(cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f),
-                        fillPaint
-                    )
-                }
+                drawEmojiGlyph(canvas, toned, cx, cy, diameter * 0.62f)
             }
         }
     }

@@ -20,6 +20,8 @@ import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import com.zelvior.keyboard.data.EmojiData
 import com.zelvior.keyboard.engine.Dictionary
@@ -30,6 +32,7 @@ import com.zelvior.keyboard.ui.EmojiKeyboardView
 import com.zelvior.keyboard.ui.KeyboardCallback
 import com.zelvior.keyboard.ui.KeyboardView
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Zelvi Keyboard's input method service.
@@ -371,16 +374,12 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         showEmoji()
     }
 
-    override fun onGlobeKey() {
-        showLanguageMenu()
+    override fun onSettingsKey() {
+        showControlPanel()
     }
 
     override fun onOneHandedModeChanged(mode: HandMode) {
         settings.handMode = mode
-    }
-
-    override fun onMicKey() {
-        toggleVoice()
     }
 
     override fun onSuggestionClicked(word: String) {
@@ -700,70 +699,232 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         }
     }
 
-    private fun showLanguageMenu() {
-        val packs = LanguageData.packs
-        val items = ArrayList<String>()
-        for (pack in packs) {
-            val check = if (pack.id == settings.languageId) "✓ " else "   "
-            items.add("$check${pack.nativeName} (${pack.displayName})")
+    /**
+     * The single control panel behind the gear button beside the
+     * suggestions: language, placement, keyboard length (live stepper),
+     * voice, clipboard, emoji search and full settings.
+     */
+    private fun showControlPanel() {
+        val dark = settings.isDark(this)
+        val textColor = if (dark) 0xFFFFFFFF.toInt() else 0xFF111318.toInt()
+        val subColor = if (dark) 0xFFAEAEB2.toInt() else 0xFF6E6E73.toInt()
+        val density = resources.displayMetrics.density
+        fun pdp(v: Float): Int = (v * density).toInt()
+
+        fun handLabel(): String = when (settings.handMode) {
+            HandMode.OFF -> "Off"
+            HandMode.LEFT -> "Left-handed"
+            HandMode.RIGHT -> "Right-handed"
+            HandMode.FLOAT -> "Floating"
         }
-        val handModeLabel = when (settings.handMode) {
-            HandMode.OFF -> "One-handed & floating: Off"
-            HandMode.LEFT -> "One-handed & floating: Left"
-            HandMode.RIGHT -> "One-handed & floating: Right"
-            HandMode.FLOAT -> "One-handed & floating: Floating"
+
+        fun sizeLabel(): String = when {
+            settings.keyboardScale < 0.95f -> "Small"
+            settings.keyboardScale > 1.05f -> "Large"
+            else -> "Default"
         }
-        val handIndex = items.size
-        items.add(handModeLabel)
-        val clipIndex = items.size
-        items.add("Clipboard history…")
-        val emojiSearchIndex = items.size
-        items.add("Search emoji…")
-        try {
-            AlertDialog.Builder(this)
-                .setTitle("Keyboard options")
-                .setItems(items.toTypedArray()) { dialog, which ->
-                    when {
-                        which < packs.size -> {
-                            val pack = packs[which]
-                            settings.languageId = pack.id
-                            loadDictionaryAsync(pack.id)
-                            applyThemeAndPack()
-                            keyboardView?.let {
-                                Haptics.tick(it, strong = true)
-                            }
-                            updateSuggestions()
-                            dialog.dismiss()
-                        }
-                        which == handIndex -> {
-                            val order = listOf(
-                                HandMode.OFF, HandMode.LEFT,
-                                HandMode.RIGHT, HandMode.FLOAT
-                            )
-                            val current = order.indexOf(settings.handMode)
-                            val next = order[(current + 1) % order.size]
-                            settings.handMode = next
-                            applyThemeAndPack()
-                            keyboardView?.let {
-                                Haptics.tick(it, strong = true)
-                            }
-                            dialog.dismiss()
-                        }
-                        which == clipIndex -> {
-                            dialog.dismiss()
-                            showClipboardHistory()
-                        }
-                        else -> {
-                            dialog.dismiss()
-                            launchEmojiSearch()
-                        }
+
+        fun lengthLabel(): String =
+            "${(settings.keyboardLengthScale * 100).roundToInt()}%"
+
+        var dialogRef: AlertDialog? = null
+        fun tick() {
+            keyboardView?.let { Haptics.tick(it, strong = true) }
+        }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, pdp(6f), 0, pdp(6f))
+        }
+
+        // Generic "title .. value" row; tapping runs [onTap] which may
+        // refresh the value label.
+        fun valueRow(
+            title: String,
+            value: () -> String,
+            onTap: (TextView) -> Unit
+        ): TextView {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = pdp(52f)
+                setPadding(pdp(20f), 0, pdp(20f), 0)
+            }
+            val titleView = TextView(this).apply {
+                text = title
+                textSize = 16f
+                setTextColor(textColor)
+            }
+            val valueView = TextView(this).apply {
+                text = value()
+                textSize = 15f
+                setTextColor(subColor)
+                gravity = Gravity.END
+            }
+            row.addView(
+                titleView,
+                LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            )
+            row.addView(
+                valueView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            row.setOnClickListener { onTap(valueView) }
+            box.addView(row)
+            return valueView
+        }
+
+        valueRow("Language", {
+            val pack = LanguageData.byId(settings.languageId)
+            "${pack.nativeName} ›"
+        }) {
+            dialogRef?.dismiss()
+            showLanguageChooser()
+        }
+
+        valueRow("One-handed & floating", { handLabel() }) { valueView ->
+            val order = listOf(
+                HandMode.OFF, HandMode.LEFT, HandMode.RIGHT, HandMode.FLOAT
+            )
+            val next = order[(order.indexOf(settings.handMode) + 1) %
+                order.size]
+            settings.handMode = next
+            applyThemeAndPack()
+            valueView.text = handLabel()
+            tick()
+        }
+
+        // Keyboard length stepper: edits live, persists immediately.
+        run {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = pdp(52f)
+                setPadding(pdp(20f), 0, pdp(12f), 0)
+            }
+            val titleView = TextView(this).apply {
+                text = "Keyboard length"
+                textSize = 16f
+                setTextColor(textColor)
+            }
+            val valueView = TextView(this).apply {
+                text = lengthLabel()
+                textSize = 15f
+                setTextColor(subColor)
+                gravity = Gravity.CENTER
+                minWidth = pdp(56f)
+            }
+            fun stepButton(symbol: String, delta: Float): TextView =
+                TextView(this).apply {
+                    text = symbol
+                    textSize = 22f
+                    setTextColor(textColor)
+                    gravity = Gravity.CENTER
+                    minWidth = pdp(48f)
+                    minimumHeight = pdp(48f)
+                    setOnClickListener {
+                        settings.keyboardLengthScale =
+                            (settings.keyboardLengthScale + delta)
+                                .coerceIn(0.85f, 1.35f)
+                        valueView.text = lengthLabel()
+                        keyboardView?.refreshAdaptiveMetrics()
+                        tick()
                     }
                 }
-                .setNegativeButton("Settings") { dialog, _ ->
+            row.addView(
+                titleView,
+                LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            )
+            row.addView(stepButton("−", -0.05f))
+            row.addView(valueView)
+            row.addView(stepButton("+", 0.05f))
+            box.addView(row)
+        }
+
+        valueRow("Keyboard size", { sizeLabel() }) { valueView ->
+            settings.keyboardScale = when {
+                settings.keyboardScale < 0.95f -> 1.0f
+                settings.keyboardScale < 1.05f -> 1.1f
+                else -> 0.9f
+            }
+            applyThemeAndPack()
+            valueView.text = sizeLabel()
+            tick()
+        }
+
+        valueRow("Number row", {
+            if (settings.numberRowEnabled) "On" else "Off"
+        }) { valueView ->
+            settings.numberRowEnabled = !settings.numberRowEnabled
+            applyThemeAndPack()
+            valueView.text = if (settings.numberRowEnabled) "On" else "Off"
+            tick()
+        }
+
+        valueRow("Voice typing", {
+            if (voiceActive) "Listening…" else "Start ›"
+        }) {
+            dialogRef?.dismiss()
+            toggleVoice()
+        }
+
+        valueRow("Clipboard history", { "›" }) {
+            dialogRef?.dismiss()
+            showClipboardHistory()
+        }
+
+        valueRow("Search emoji", { "›" }) {
+            dialogRef?.dismiss()
+            launchEmojiSearch()
+        }
+
+        valueRow("Full settings", { "›" }) {
+            dialogRef?.dismiss()
+            openSettings()
+        }
+
+        try {
+            dialogRef = AlertDialog.Builder(this)
+                .setTitle("Keyboard controls")
+                .setView(box)
+                .setNegativeButton("Close", null)
+                .show()
+        } catch (_: Exception) {
+            openSettings()
+        }
+    }
+
+    private fun showLanguageChooser() {
+        val packs = LanguageData.packs
+        val labels = packs.mapIndexed { index, pack ->
+            val check = if (pack.id == settings.languageId) "✓ " else "   "
+            "${check}${pack.nativeName} (${pack.displayName})"
+        }.toTypedArray()
+        val current = packs.indexOfFirst { it.id == settings.languageId }
+            .coerceAtLeast(0)
+        try {
+            AlertDialog.Builder(this)
+                .setTitle("Keyboard language")
+                .setSingleChoiceItems(labels, current) { dialog, which ->
+                    val pack = packs[which]
+                    settings.languageId = pack.id
+                    loadDictionaryAsync(pack.id)
+                    applyThemeAndPack()
+                    keyboardView?.let { Haptics.tick(it, strong = true) }
+                    updateSuggestions()
                     dialog.dismiss()
-                    openSettings()
                 }
-                .setPositiveButton("Cancel", null)
+                .setNegativeButton("Back") { dialog, _ ->
+                    dialog.dismiss()
+                    showControlPanel()
+                }
                 .show()
         } catch (_: Exception) {
             openSettings()
