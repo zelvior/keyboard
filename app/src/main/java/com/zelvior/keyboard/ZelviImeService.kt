@@ -1,6 +1,8 @@
 package com.zelvior.keyboard
 
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -21,7 +23,9 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import com.zelvior.keyboard.data.EmojiData
 import com.zelvior.keyboard.engine.Dictionary
+import com.zelvior.keyboard.engine.HandMode
 import com.zelvior.keyboard.engine.LanguageData
+import com.zelvior.keyboard.engine.MathEngine
 import com.zelvior.keyboard.ui.EmojiKeyboardView
 import com.zelvior.keyboard.ui.KeyboardCallback
 import com.zelvior.keyboard.ui.KeyboardView
@@ -54,12 +58,28 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
     private var activeDictionary: Dictionary? = null
     private val dictionaries = HashMap<String, Dictionary>()
 
+    /** Math hit currently shown in the suggestion bar, if any. */
+    private var pendingMath: MathEngine.Hit? = null
+
+    private var clipboardManager: ClipboardManager? = null
+    private val clipboardListener =
+        ClipboardManager.OnPrimaryClipChangedListener {
+            captureClipboard()
+        }
+
     // -- lifecycle -----------------------------------------------------------
 
     override fun onCreate() {
         super.onCreate()
         settings = KeyboardSettings(this)
         loadDictionaryAsync(settings.languageId)
+        try {
+            val manager = getSystemService(CLIPBOARD_SERVICE)
+                as? ClipboardManager
+            clipboardManager = manager
+            manager?.addPrimaryClipChangedListener(clipboardListener)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onCreateInputView(): View {
@@ -152,6 +172,12 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
     }
 
     override fun onDestroy() {
+        try {
+            clipboardManager?.removePrimaryClipChangedListener(
+                clipboardListener
+            )
+        } catch (_: Exception) {
+        }
         stopVoice()
         super.onDestroy()
     }
@@ -203,7 +229,11 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         }
         val dark = settings.isDark(this)
         keyboard.dark = dark
+        keyboard.handMode = settings.handMode
+        keyboard.numberRowEnabled = settings.numberRowEnabled
+        keyboard.refreshAdaptiveMetrics()
         emojiView?.dark = dark
+        emojiView?.defaultSkinTone = settings.defaultSkinTone
     }
 
     // -- dictionary --------------------------------------------------------------
@@ -225,6 +255,7 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
                 val dictionary = assets.open(asset).use { stream ->
                     Dictionary.load(stream)
                 }
+                settings.learnedWords().forEach { dictionary.addLearnedWord(it) }
                 synchronized(dictionaries) { dictionaries[packId] = dictionary }
                 if (settings.languageId == packId) activeDictionary = dictionary
                 keyboardView?.post { updateSuggestions() }
@@ -238,6 +269,11 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
 
     override fun onLetter(ch: Char) {
         val ic = currentInputConnection ?: return
+        if (ch in ".!?,") {
+            if (!expandSnippetIfAny(ic)) {
+                autocorrectCurrentWord(ic)
+            }
+        }
         ic.commitText(ch.toString(), 1)
         afterTextChange()
     }
@@ -259,15 +295,48 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
 
     override fun onSpaceKey() {
         val ic = currentInputConnection ?: return
-        if (fieldAutocorrectEnabled && settings.autocorrectEnabled) {
-            val typed = wordBeforeCursor(ic)
-            val correction = activeDictionary?.autocorrect(typed)
-            if (correction != null) {
-                replaceCurrentWordWith(correction)
+        val typed = wordBeforeCursor(ic)
+        val expanded = expandSnippetIfAny(ic)
+        var corrected = false
+        if (!expanded) {
+            corrected = autocorrectCurrentWord(ic)
+            if (!corrected) {
+                learnTypedWord(typed)
             }
         }
         ic.commitText(" ", 1)
         afterTextChange()
+    }
+
+    /** Expand a user shortcut (e.g. "addr" -> address). Returns true if applied. */
+    private fun expandSnippetIfAny(ic: InputConnection): Boolean {
+        val typed = wordBeforeCursor(ic)
+        if (typed.isEmpty()) return false
+        val expansion = settings.snippets()[typed.lowercase()] ?: return false
+        replaceCurrentWordWith(expansion)
+        return true
+    }
+
+    /** Autocorrect the word before the cursor, preserving its casing. */
+    private fun autocorrectCurrentWord(ic: InputConnection): Boolean {
+        if (!fieldAutocorrectEnabled || !settings.autocorrectEnabled) {
+            return false
+        }
+        val typed = wordBeforeCursor(ic)
+        if (typed.length < 3) return false
+        val correction = activeDictionary?.autocorrect(typed) ?: return false
+        replaceCurrentWordWith(Dictionary.matchCase(typed, correction))
+        return true
+    }
+
+    private fun learnTypedWord(word: String) {
+        val dictionary = activeDictionary ?: return
+        if (word.length >= 3 && word.all { it.isLetter() } &&
+            !dictionary.contains(word)
+        ) {
+            settings.addLearnedWord(word)
+            dictionary.addLearnedWord(word)
+        }
     }
 
     override fun moveCursor(delta: Int) {
@@ -306,12 +375,23 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         showLanguageMenu()
     }
 
+    override fun onOneHandedModeChanged(mode: HandMode) {
+        settings.handMode = mode
+    }
+
     override fun onMicKey() {
         toggleVoice()
     }
 
     override fun onSuggestionClicked(word: String) {
         val ic = currentInputConnection ?: return
+        val math = pendingMath
+        if (word.startsWith("= ") && math != null) {
+            ic.commitText(" = " + math.formatted, 1)
+            pendingMath = null
+            afterTextChange()
+            return
+        }
         replaceCurrentWordWith(word)
         if (fieldTrailingSpace) {
             ic.commitText(" ", 1)
@@ -325,6 +405,14 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         ic.getExtractedText(ExtractedTextRequest(), 0)
     } catch (_: Exception) {
         null
+    }
+
+    private fun textBeforeCursor(ic: InputConnection): String {
+        val extracted = extractedText(ic) ?: return ""
+        val text = extracted.text ?: return ""
+        val end = extracted.selectionStart.coerceIn(0, text.length)
+        val from = max(0, end - 64)
+        return text.subSequence(from, end).toString()
     }
 
     private fun wordBeforeCursor(ic: InputConnection): String {
@@ -426,18 +514,49 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         val keyboard = keyboardView ?: return
         if (!fieldSuggestionsEnabled || showingEmoji) {
             keyboard.suggestions = emptyList()
+            pendingMath = null
             return
         }
         val ic = currentInputConnection ?: run {
             keyboard.suggestions = emptyList()
+            pendingMath = null
             return
         }
+        pendingMath = null
+
+        // Math first: "2+2", "200-10%", "20% of 300" -> "= 4" style hit.
+        val before = textBeforeCursor(ic)
+        val maybeMath = before.any { it.isDigit() } &&
+            before.any { it in "+-*/×÷%^" || it == '(' }
+        if (maybeMath) {
+            val hit = MathEngine.detect(before)
+            val alreadyShown = hit != null &&
+                before.trimEnd().endsWith("= " + hit.formatted)
+            if (hit != null && !alreadyShown) {
+                pendingMath = hit
+                val wordSuggestions = activeDictionary
+                    ?.suggestions(wordBeforeCursor(ic), 2)
+                    .orEmpty()
+                    .filter { it != hit.formatted }
+                keyboard.suggestions =
+                    listOf("= " + hit.formatted) + wordSuggestions
+                return
+            }
+        }
+
         val word = wordBeforeCursor(ic)
         val dictionary = activeDictionary
-        keyboard.suggestions = if (word.isEmpty() || dictionary == null) {
-            emptyList()
-        } else {
-            dictionary.suggestions(word, 9)
+        keyboard.suggestions = when {
+            dictionary == null -> emptyList()
+            word.isNotEmpty() -> dictionary.suggestions(word, 9)
+            else -> {
+                // Nothing typed yet: offer frequent starter words,
+                // capitalising "i" at the start of a sentence.
+                val sentenceStart = isAtSentenceStart()
+                dictionary.topWords(3).map { top ->
+                    if (sentenceStart && top == "i") "I" else top
+                }
+            }
         }
     }
 
@@ -486,23 +605,155 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         }
     }
 
-    private fun showLanguageMenu() {
-        val packs = LanguageData.packs
-        val labels = packs.map { "${it.nativeName} (${it.displayName})" }
-            .toTypedArray()
-        val current = packs.indexOfFirst { it.id == settings.languageId }
-            .coerceAtLeast(0)
+    private fun captureClipboard() {
+        try {
+            val clip = clipboardManager?.primaryClip ?: return
+            if (clip.itemCount == 0) return
+            try {
+                val extras = clip.description?.extras
+                if (extras != null &&
+                    extras.getBoolean("android.content.extra.IS_SENSITIVE")
+                ) {
+                    return
+                }
+            } catch (_: Exception) {
+            }
+            val text = clip.getItemAt(0).coerceToText(this)?.toString()
+                ?: return
+            val trimmed = text.trim()
+            if (trimmed.isNotEmpty()) {
+                settings.addClipboardHistory(trimmed.take(2000))
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun showClipboardHistory() {
+        val pinned = settings.pinnedClips()
+        val history = settings.clipboardHistory().filter { it !in pinned }
+        val all = pinned + history
+        if (all.isEmpty()) {
+            Toast.makeText(
+                this,
+                "Clipboard history is empty — copy some text first",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val labels = all.mapIndexed { index, text ->
+            val prefix = if (index < pinned.size) "📌 " else ""
+            prefix + text.replace("\n", " ").take(70)
+        }.toTypedArray()
         try {
             AlertDialog.Builder(this)
-                .setTitle("Choose keyboard")
-                .setSingleChoiceItems(labels, current) { dialog, which ->
-                    val pack = packs[which]
-                    settings.languageId = pack.id
-                    loadDictionaryAsync(pack.id)
-                    applyThemeAndPack()
-                    keyboardView?.let { Haptics.tick(it, strong = true) }
-                    updateSuggestions()
+                .setTitle("Clipboard history")
+                .setItems(labels) { dialog, which ->
                     dialog.dismiss()
+                    showClipboardItem(all[which])
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun showClipboardItem(text: String) {
+        val pinned = text in settings.pinnedClips()
+        val options = arrayOf(
+            "Insert text",
+            if (pinned) "Unpin" else "Pin",
+            "Remove"
+        )
+        try {
+            AlertDialog.Builder(this)
+                .setTitle(text.replace("\n", " ").take(80))
+                .setItems(options) { dialog, which ->
+                    dialog.dismiss()
+                    when (which) {
+                        0 -> {
+                            currentInputConnection?.commitText(text, 1)
+                            afterTextChange()
+                        }
+                        1 -> {
+                            val nowPinned = settings.togglePinClip(text)
+                            Toast.makeText(
+                                this,
+                                if (nowPinned) "Pinned" else "Unpinned",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        else -> {
+                            settings.removeClipboardEntry(text)
+                            Toast.makeText(
+                                this, "Removed", Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun showLanguageMenu() {
+        val packs = LanguageData.packs
+        val items = ArrayList<String>()
+        for (pack in packs) {
+            val check = if (pack.id == settings.languageId) "✓ " else "   "
+            items.add("$check${pack.nativeName} (${pack.displayName})")
+        }
+        val handModeLabel = when (settings.handMode) {
+            HandMode.OFF -> "One-handed & floating: Off"
+            HandMode.LEFT -> "One-handed & floating: Left"
+            HandMode.RIGHT -> "One-handed & floating: Right"
+            HandMode.FLOAT -> "One-handed & floating: Floating"
+        }
+        val handIndex = items.size
+        items.add(handModeLabel)
+        val clipIndex = items.size
+        items.add("Clipboard history…")
+        val emojiSearchIndex = items.size
+        items.add("Search emoji…")
+        try {
+            AlertDialog.Builder(this)
+                .setTitle("Keyboard options")
+                .setItems(items.toTypedArray()) { dialog, which ->
+                    when {
+                        which < packs.size -> {
+                            val pack = packs[which]
+                            settings.languageId = pack.id
+                            loadDictionaryAsync(pack.id)
+                            applyThemeAndPack()
+                            keyboardView?.let {
+                                Haptics.tick(it, strong = true)
+                            }
+                            updateSuggestions()
+                            dialog.dismiss()
+                        }
+                        which == handIndex -> {
+                            val order = listOf(
+                                HandMode.OFF, HandMode.LEFT,
+                                HandMode.RIGHT, HandMode.FLOAT
+                            )
+                            val current = order.indexOf(settings.handMode)
+                            val next = order[(current + 1) % order.size]
+                            settings.handMode = next
+                            applyThemeAndPack()
+                            keyboardView?.let {
+                                Haptics.tick(it, strong = true)
+                            }
+                            dialog.dismiss()
+                        }
+                        which == clipIndex -> {
+                            dialog.dismiss()
+                            showClipboardHistory()
+                        }
+                        else -> {
+                            dialog.dismiss()
+                            launchEmojiSearch()
+                        }
+                    }
                 }
                 .setNegativeButton("Settings") { dialog, _ ->
                     dialog.dismiss()

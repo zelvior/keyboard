@@ -110,7 +110,7 @@ object EmojiData {
         "🚗" to "car automobile",
         "✈️" to "airplane flight travel",
         "🏠" to "house home",
-        "📱" to "phone mobile iphone smartphone",
+        "📱" to "phone mobile smartphone",
         "💡" to "idea light bulb",
         "⭐" to "star",
         "🌙" to "moon night crescent",
@@ -207,6 +207,9 @@ object EmojiData {
             listOf(full, withoutSelector)
         }
     }
+
+    fun isSkinToneCapable(emoji: String): Boolean =
+        stripSkinTones(emoji) in SKIN_TONE_BASES
 
     fun stripSkinTones(emoji: String): String {
         val builder = StringBuilder()

@@ -7,7 +7,7 @@ import android.os.Vibrator
 import android.view.View
 
 /**
- * Crisp, iOS-style tactile feedback.
+ * Crisp, tactile feedback.
  *
  * A key press is a single very short tick (about 8 ms); space/enter and
  * caps-lock are stronger. Everything is guarded so the same code runs on

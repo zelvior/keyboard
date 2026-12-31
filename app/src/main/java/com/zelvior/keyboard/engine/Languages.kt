@@ -1,5 +1,8 @@
 package com.zelvior.keyboard.engine
 
+/** One-handed / floating placement of the whole keyboard. */
+enum class HandMode { OFF, LEFT, RIGHT, FLOAT }
+
 /** What a single key does. */
 enum class KeyKind {
     LETTER,
@@ -160,7 +163,8 @@ object LanguageData {
         '!' to "¡",
         '?' to "¿",
         '-' to "–—",
-        '\'' to "‘’`´^"
+        '\'' to "‘’`´^",
+        ' ' to ".,?!:;…"
     )
 
     fun alternativesFor(ch: Char): List<Char> {
