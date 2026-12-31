@@ -35,6 +35,9 @@ class MainActivity : Activity() {
     private var statusDefaultView: TextView? = null
     private var emojiAssetsView: TextView? = null
 
+    private fun dp(value: Float): Int =
+        (value * resources.displayMetrics.density).toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = KeyboardSettings(this)
