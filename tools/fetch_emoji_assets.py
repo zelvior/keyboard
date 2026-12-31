@@ -40,9 +40,9 @@ USER_AGENT = (
 )
 
 
-def download(url: str) -> bytes:
+def download(url: str, user_agent: str = USER_AGENT) -> bytes:
     request = urllib.request.Request(
-        url, headers={"User-Agent": USER_AGENT}
+        url, headers={"User-Agent": user_agent}
     )
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read()
@@ -80,22 +80,39 @@ def fetch_twemoji() -> int:
 
 
 def fetch_noto_font() -> bool:
+    # Google Fonts serves woff2 subsets to modern browser UAs and a single
+    # TTF to old/no UAs. Android needs the TTF (sfnt) flavour, so ask with
+    # legacy user agents and only accept a real .ttf URL.
+    css_url = (
+        "https://fonts.googleapis.com/css2?"
+        "family=Noto+Color+Emoji&display=swap"
+    )
+    legacy_agents = (
+        "",
+        "Mozilla/5.0 (X11; U; Linux i686; en-US; rv:1.9.1.6) "
+        "Gecko/20091201 Firefox/3.5.6",
+    )
+    data = None
     try:
-        css_url = (
-            "https://fonts.googleapis.com/css2?"
-            "family=Noto+Color+Emoji&display=swap"
-        )
-        css = download(css_url).decode("utf-8", "replace")
-        match = re.search(r"url\((https://[^)]+\.ttf)\)", css)
-        if not match:
-            match = re.search(r"url\((https://[^)]+)\)", css)
-        if not match:
-            print("WARNING: no font URL found in Google Fonts CSS", file=sys.stderr)
-            return False
-        print("Downloading Noto Color Emoji font ...")
-        data = download(match.group(1))
+        for agent in legacy_agents:
+            css = download(css_url, agent).decode("utf-8", "replace")
+            match = re.search(r"url\((https://[^)]+\.ttf)\)", css)
+            if not match:
+                continue
+            print("Downloading Noto Color Emoji font ...")
+            candidate = download(match.group(1), agent)
+            # Reject woff2 ("wOF2") or anything that is not an sfnt font.
+            if candidate[:4] in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+                data = candidate
+                break
+            print("WARNING: downloaded font is not TTF; trying again",
+                  file=sys.stderr)
     except Exception as error:  # noqa: BLE001
         print(f"WARNING: could not download Noto Color Emoji: {error}", file=sys.stderr)
+        return False
+    if data is None:
+        print("WARNING: no TTF font URL found in Google Fonts CSS",
+              file=sys.stderr)
         return False
 
     FONT_DIR.mkdir(parents=True, exist_ok=True)
