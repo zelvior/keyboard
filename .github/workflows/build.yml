@@ -53,12 +53,18 @@ jobs:
           if [ "$GRADLE_STATUS" -ne 0 ]; then
             echo "## Build errors" >> "$GITHUB_STEP_SUMMARY"
             {
-              grep -E "^e: |^error:|Execution failed|What went wrong|Lint found|FAILED" \
-                "$RUNNER_TEMP/build.log" | head -60 || true
+              grep -E "^e: |^error:|Error:|Execution failed|What went wrong|Lint found|FAILED|\.kt:[0-9]+:|\.xml:[0-9]+:" \
+                "$RUNNER_TEMP/build.log" | head -80 || true
             } >> "$RUNNER_TEMP/errors.txt" || true
+            if [ -f app/build/reports/lint-results-debug.txt ]; then
+              grep -E "Error:" app/build/reports/lint-results-debug.txt \
+                | head -40 >> "$RUNNER_TEMP/errors.txt" || true
+            fi
             {
               echo '```text'
               cat "$RUNNER_TEMP/errors.txt" 2>/dev/null || true
+              echo '--- tail of build log ---'
+              tail -150 "$RUNNER_TEMP/build.log" || true
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             while IFS= read -r line; do
