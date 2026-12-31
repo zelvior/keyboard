@@ -568,7 +568,7 @@ class KeyboardView(context: Context) : View(context) {
             if (travelled > dp(14f)) {
                 if (!swipeStarted) {
                     swipeStarted = true
-                    cancelLongPress()
+                    cancelLongPressTimer()
                     bubbleAnimator.cancel()
                     bubbleProgress = 0f
                     popupPos = null
@@ -598,7 +598,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun handleUp(event: MotionEvent, commit: Boolean) {
-        cancelLongPress()
+        cancelLongPressTimer()
         cancelDeleteRepeat()
 
         if (accentTriggered && commit) {
@@ -720,7 +720,7 @@ class KeyboardView(context: Context) : View(context) {
     // -- long press / auto-repeat ---------------------------------------------
 
     private fun scheduleLongPress(pos: KeyPos) {
-        cancelLongPress()
+        cancelLongPressTimer()
         val runnable = Runnable {
             if (pressed != pos || activePointerId == -1) return@Runnable
             val def = rows[pos.row][pos.col]
@@ -742,7 +742,7 @@ class KeyboardView(context: Context) : View(context) {
         handler.postDelayed(runnable, 340L)
     }
 
-    private fun cancelLongPress() {
+    private fun cancelLongPressTimer() {
         longPressRunnable?.let { handler.removeCallbacks(it) }
         longPressRunnable = null
     }
@@ -1218,11 +1218,6 @@ class KeyboardView(context: Context) : View(context) {
             val r = (Color.red(from) + (Color.red(to) - Color.red(from)) * t).toInt()
             val g = (Color.green(from) + (Color.green(to) - Color.green(from)) * t).toInt()
             val b = (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t).toInt()
-            return Color.rgb(r, g, b)
-        }
-    }
-}
-)
             return Color.rgb(r, g, b)
         }
     }
