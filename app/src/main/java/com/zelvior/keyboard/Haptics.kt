@@ -1,5 +1,6 @@
 package com.zelvior.keyboard
 
+import android.content.Context
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -17,8 +18,10 @@ object Haptics {
     fun tick(view: View, strong: Boolean = false, enabled: Boolean = true) {
         if (!enabled) return
         try {
+            // Legacy String overload: the Class overload needs API 23.
             val vibrator =
-                view.context.getSystemService(Vibrator::class.java) ?: return
+                view.context.getSystemService(Context.VIBRATOR_SERVICE)
+                    as? Vibrator ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val duration = if (strong) 18L else 8L
                 val amplitude =
