@@ -141,8 +141,8 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         emojiView?.refreshRecents()
     }
 
-    override fun onFinishInputView() {
-        super.onFinishInputView()
+    override fun onFinishInput() {
+        super.onFinishInput()
         stopVoice()
     }
 

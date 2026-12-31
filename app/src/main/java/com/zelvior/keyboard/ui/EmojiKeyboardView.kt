@@ -25,12 +25,9 @@ class EmojiKeyboardView(
 
     /** Opens the dedicated emoji-search activity (a real editor there). */
     var onSearchClicked: (() -> Unit)? = null
-    var onEmojiSelected: ((String) -> Unit)? = null {
-        set(value) {
-            field = value
-            picker.onEmojiSelected = value
-        }
-    }
+    // The picker forwards through this property (see init), so a plain
+    // settable property is enough — no custom setter needed.
+    var onEmojiSelected: ((String) -> Unit)? = null
 
     var dark: Boolean = false
         set(value) {

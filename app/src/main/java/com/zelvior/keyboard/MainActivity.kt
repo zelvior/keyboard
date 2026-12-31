@@ -180,7 +180,7 @@ class MainActivity : Activity() {
         })
 
         // Emoji assets
-        root.addView(heading("Emojis", foreground, secondary, dp))
+        root.addView(heading("Emojis", foreground))
         emojiAssetsView = TextView(this).apply {
             textSize = 14f
             setTextColor(secondary)
