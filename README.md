@@ -31,9 +31,13 @@ in the picker even on Android 8, whose system font long predates them.
   - Slide on the spacebar to move the cursor
   - Swipe typing (QuickPath style) decoded on-device
   - Suggestion bar with expand chevron and a gear button, autocorrect on space
-  - One gear panel beside the suggestions controls everything: language,
+  - One gear button beside the suggestions opens the control panel
+    INSIDE the keyboard window (same footprint as the keys): language,
     one-handed/floating placement, keyboard length (live −/+ stepper),
     size, number row, voice typing, clipboard history and emoji search
+  - Built for speed typers: second-thumb taps land even while the first
+    finger is still down, and lifts a few px off a key still commit it
+  - Long-press a number key for its small symbol versions (! @ # $…)
   - Haptics on every key, stronger tick for enter/caps lock
 - **Latest emojis on old Android** — the picker renders with the bundled
   Noto Color Emoji font (fetched from the googlefonts/noto-emoji repo at
@@ -53,7 +57,8 @@ in the picker even on Android 8, whose system font long predates them.
 - **Adaptive size & length** — key heights, gaps and bars scale with
   screen size and orientation; overall size (Small/Default/Large) and
   keyboard length (85–135%, live stepper in the gear panel) are yours
-  to dial in. The app dashboard previews the result live.
+  to dial in. The app dashboard previews the result live — and the dashboard itself
+is a dark, all-white-text design in both system modes.
 - **Emoji skin tones that stick** — pick a default tone once; every
   skin-tone emoji in the picker is recoloured to match, in every
   session.

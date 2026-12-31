@@ -52,12 +52,12 @@ class MainActivity : Activity() {
         val density = resources.displayMetrics.density
         fun dp(value: Float): Int = (value * density).toInt()
 
-        val night = (resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val screenBackground = if (night) 0xFF111318.toInt() else 0xFFF2F2F7.toInt()
-        val foreground = if (night) 0xFFFFFFFF.toInt() else 0xFF111318.toInt()
-        val secondary = if (night) 0xFFAEAEB2.toInt() else 0xFF6E6E73.toInt()
+        // The dashboard is always dark with white text, in light or
+        // dark system mode alike.
+        val night = true
+        val screenBackground = 0xFF111318.toInt()
+        val foreground = 0xFFFFFFFF.toInt()
+        val secondary = 0xD9FFFFFF.toInt()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
