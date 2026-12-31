@@ -136,6 +136,14 @@ object MathEngine {
     )
 
     /** Format like a calculator: integers plain, else trimmed decimals. */
+    /** Evaluate a complete expression, or null if it is not valid math. */
+    fun evaluate(expression: String): Double? = try {
+        val value = Parser(expression).parse()
+        if (value.isFinite()) value else null
+    } catch (_: Exception) {
+        null
+    }
+
     fun format(value: Double): String {
         if (!value.isFinite()) return "—"
         if (abs(value) < 5e-13) return "0"
