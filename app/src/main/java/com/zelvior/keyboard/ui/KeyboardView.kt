@@ -2,6 +2,7 @@ package com.zelvior.keyboard.ui
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -21,6 +22,7 @@ import com.zelvior.keyboard.KeyboardSettings
 import com.zelvior.keyboard.engine.KeyDef
 import com.zelvior.keyboard.engine.KeyKind
 import com.zelvior.keyboard.engine.LanguageData
+import com.zelvior.keyboard.engine.HandMode
 import com.zelvior.keyboard.engine.LanguagePack
 import kotlin.math.abs
 import kotlin.math.max
@@ -37,6 +39,7 @@ interface KeyboardCallback {
     fun onGlobeKey()
     fun onMicKey()
     fun onSuggestionClicked(word: String)
+    fun onOneHandedModeChanged(mode: HandMode)
 }
 
 /**
@@ -44,7 +47,7 @@ interface KeyboardCallback {
  * inflation, no per-key views or allocations while drawing). This is the
  * lightweight + smooth core of Zelvi Keyboard:
  *
- * - iOS 18 proportions, colours, key shadow and pressed-state inversion
+ * - Classic 2018 proportions, colours, key shadow and pressed-state inversion
  * - a magnification bubble that springs in over the pressed key
  * - long-press accent strip with slide-to-select
  * - swipe typing with a glowing trail (QuickPath style)
@@ -93,6 +96,19 @@ class KeyboardView(context: Context) : View(context) {
         set(value) {
             field = value
             invalidate()
+        }
+
+    var handMode: HandMode = HandMode.OFF
+        set(value) {
+            field = value
+            if (width > 0) computeRects(width)
+            invalidate()
+        }
+
+    var numberRowEnabled: Boolean = false
+        set(value) {
+            field = value
+            rebuildRows()
         }
 
     var suggestions: List<String> = emptyList()
@@ -154,18 +170,66 @@ class KeyboardView(context: Context) : View(context) {
     private val handler = Handler(Looper.getMainLooper())
     private var longPressRunnable: Runnable? = null
     private var deleteRunnable: Runnable? = null
+    private var stripLongPressRunnable: Runnable? = null
+    private var stripLongPressed = false
 
     private val density: Float = resources.displayMetrics.density
     private fun dp(value: Float): Float = value * density
 
-    private val suggestionHeight: Float get() = dp(46f)
-    private val bottomStripHeight: Float get() = dp(40f)
-    private val keyHeight: Float get() = dp(46f)
-    private val gapX: Float get() = dp(6f)
-    private val gapNormY: Float get() = dp(9f)
-    private val rowsTop: Float get() = suggestionHeight + dp(9f)
+    /**
+     * Adaptive metrics based on the reference measurements:
+     * portrait key 33x43, gaps 6 / 11.5, radius 5, predictive bar 44,
+     * landscape keys wider and shorter. Scaled by the user's size setting.
+     */
+    private data class Metrics(
+        val landscape: Boolean,
+        val keyHeight: Float,
+        val gapX: Float,
+        val gapY: Float,
+        val suggestionHeight: Float,
+        val bottomStripHeight: Float,
+        val radius: Float,
+        val letterFont: Float,
+        val topPad: Float
+    )
+
+    private var metrics: Metrics = computeMetrics(0)
+    private var contentLeftPx = 0f
+    private var contentRightPx = 0f
+
+    private fun computeMetrics(widthPx: Int): Metrics {
+        val landscape = resources.configuration.orientation ==
+            Configuration.ORIENTATION_LANDSCAPE
+        val widthDp = if (widthPx > 0) widthPx / density else 393f
+        val ref = if (landscape) {
+            1f
+        } else {
+            (min(widthDp, 520f) / 393f).coerceIn(0.9f, 1.15f)
+        }
+        val scale = ref * (settings?.keyboardScale ?: 1f)
+        fun scaled(value: Float): Float = dp(value) * scale
+        return Metrics(
+            landscape = landscape,
+            keyHeight = scaled(if (landscape) 31f else 43f),
+            gapX = scaled(6f),
+            gapY = scaled(if (landscape) 10f else 11.5f),
+            suggestionHeight = scaled(if (landscape) 41f else 44f),
+            bottomStripHeight = scaled(if (landscape) 26f else 40f),
+            radius = scaled(5f),
+            letterFont = scaled(if (landscape) 23f else 22.5f),
+            topPad = scaled(9f)
+        )
+    }
+
+    private val suggestionHeight: Float get() = metrics.suggestionHeight
+    private val bottomStripHeight: Float get() = metrics.bottomStripHeight
+    private val keyHeight: Float get() = metrics.keyHeight
+    private val gapX: Float get() = metrics.gapX
+    private val gapNormY: Float get() = metrics.gapY
+    private val rowsTop: Float get() = metrics.suggestionHeight + metrics.topPad
     private val bottomStripTop: Float
-        get() = rowsTop + 4 * keyHeight + 3 * gapNormY + dp(6f)
+        get() = rowsTop + rows.size * keyHeight +
+            max(0, rows.size - 1) * gapNormY + dp(6f)
     private val desiredHeight: Float get() = bottomStripTop + bottomStripHeight
 
     private var palette: Palette = LightPalette
@@ -238,7 +302,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun rebuildAsciiCase() {
         // (Placeholder for future per-pack casing tweaks; letters always
-        // render lowercase unless shift/caps is active, like iOS.)
+        // render lowercase unless shift/caps is active.)
     }
 
     // -- public helpers used by the IME service ------------------------------
@@ -269,10 +333,24 @@ class KeyboardView(context: Context) : View(context) {
 
     fun lettersUppercase(): Boolean = shiftState != ShiftState.OFF
 
+    /** Recompute adaptive metrics (call after settings/orientation changes). */
+    fun refreshAdaptiveMetrics() {
+        if (width > 0) computeRects(width)
+        requestLayout()
+        invalidate()
+    }
+
     // -- measurement and layout ----------------------------------------------
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val width = MeasureSpec.getSize(widthSpec)
+        metrics = computeMetrics(
+            if (MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED) {
+                dp(360f).toInt()
+            } else {
+                width
+            }
+        )
         val desiredH = desiredHeight.toInt()
         val heightMode = MeasureSpec.getMode(heightSpec)
         val height = when (heightMode) {
@@ -298,9 +376,22 @@ class KeyboardView(context: Context) : View(context) {
     private fun computeRects(width: Int) {
         rects.clear()
         if (width <= 0) return
-        val contentWidth = min(width.toFloat(), dp(520f))
-        val startX = (width - contentWidth) / 2f + dp(3f)
+        metrics = computeMetrics(width)
+        val baseMax = if (metrics.landscape) dp(760f) else dp(520f)
+        val handFactor = when (handMode) {
+            HandMode.OFF -> 1f
+            HandMode.LEFT, HandMode.RIGHT -> 0.76f
+            HandMode.FLOAT -> 0.82f
+        }
+        val contentWidth = min(width.toFloat(), baseMax) * handFactor
+        val startX = when (handMode) {
+            HandMode.LEFT -> dp(2f)
+            HandMode.RIGHT -> width - contentWidth - dp(2f)
+            else -> (width - contentWidth) / 2f
+        } + dp(3f)
         val totalWidth = contentWidth - dp(6f)
+        contentLeftPx = startX
+        contentRightPx = startX + totalWidth
 
         rows.forEachIndexed { rowIndex, row ->
             val rowRects = ArrayList<RectF>(row.size)
@@ -335,6 +426,11 @@ class KeyboardView(context: Context) : View(context) {
         val out = ArrayList<List<KeyDef>>()
         when (mode) {
             Mode.LETTERS -> {
+                if (numberRowEnabled) {
+                    out.add(LanguageData.digitRow.toList().map {
+                        KeyDef(it.toString(), it.toString(), KeyKind.LETTER, 32f)
+                    })
+                }
                 pack.letterRows.forEachIndexed { index, rowString ->
                     val chars = rowString.toList()
                     val row = ArrayList<KeyDef>()
@@ -425,15 +521,27 @@ class KeyboardView(context: Context) : View(context) {
             activePointerId = event.getPointerId(0)
             if (suggestionsEnabled && suggestions.isNotEmpty()) {
                 val expandW = dp(46f)
-                if (x >= width - expandW) {
+                val boundsLeft = if (contentRightPx > contentLeftPx) {
+                    contentLeftPx
+                } else {
+                    0f
+                }
+                val boundsRight = if (contentRightPx > contentLeftPx) {
+                    contentRightPx
+                } else {
+                    width.toFloat()
+                }
+                if (x >= boundsRight - expandW && x <= boundsRight) {
                     expandedSuggestions = !expandedSuggestions
                     haptic(strong = true)
                     invalidate()
                     return true
                 }
-                val column = ((x / ((width - expandW) / 3f)).toInt()).coerceIn(0, 2)
+                val cellW = ((boundsRight - boundsLeft - expandW) / 3f)
+                    .coerceAtLeast(dp(40f))
+                val column = (((x - boundsLeft) / cellW).toInt()).coerceIn(0, 2)
                 val shown = suggestions.take(3)
-                if (column < shown.size) {
+                if (x >= boundsLeft && column < shown.size) {
                     callback?.onSuggestionClicked(shown[column])
                 }
             }
@@ -463,10 +571,31 @@ class KeyboardView(context: Context) : View(context) {
             activePointerId = event.getPointerId(0)
             downX = x
             downY = y
+            val boundsLeft = if (contentRightPx > contentLeftPx) {
+                contentLeftPx
+            } else {
+                0f
+            }
+            val boundsRight = if (contentRightPx > contentLeftPx) {
+                contentRightPx
+            } else {
+                width.toFloat()
+            }
             pressedStrip = when {
-                x < dp(80f) -> StripKey.GLOBE
-                x > width - dp(80f) -> StripKey.MIC
+                x >= boundsLeft && x < boundsLeft + dp(80f) -> StripKey.GLOBE
+                x > boundsRight - dp(80f) && x <= boundsRight -> StripKey.MIC
                 else -> null
+            }
+            if (pressedStrip == StripKey.GLOBE) {
+                stripLongPressed = false
+                val runnable = Runnable {
+                    if (pressedStrip == StripKey.GLOBE && activePointerId != -1) {
+                        stripLongPressed = true
+                        cycleHandMode()
+                    }
+                }
+                stripLongPressRunnable = runnable
+                handler.postDelayed(runnable, 480L)
             }
             if (pressedStrip != null) {
                 haptic()
@@ -505,7 +634,9 @@ class KeyboardView(context: Context) : View(context) {
             scheduleLongPress(pos)
         }
         if (def.kind == KeyKind.SPACE) {
-            // Spacebar slide is handled in handleMove.
+            // Long-press spacebar opens punctuation strip; sliding it
+            // moves the cursor (handled in handleMove).
+            scheduleLongPress(pos)
         }
         if (def.kind == KeyKind.DELETE) {
             scheduleDeleteRepeat(pos)
@@ -551,6 +682,7 @@ class KeyboardView(context: Context) : View(context) {
             val step = dp(24f)
             var remaining = totalDx - slideConsumedPx
             while (abs(remaining) >= step) {
+                cancelLongPressTimer()
                 val direction = if (remaining > 0) 1 else -1
                 callback?.moveCursor(direction)
                 slideConsumedPx += direction * step
@@ -600,11 +732,18 @@ class KeyboardView(context: Context) : View(context) {
     private fun handleUp(event: MotionEvent, commit: Boolean) {
         cancelLongPressTimer()
         cancelDeleteRepeat()
+        stripLongPressRunnable?.let { handler.removeCallbacks(it) }
+        stripLongPressRunnable = null
 
         if (accentTriggered && commit) {
             val ch = accentOptions.getOrNull(accentSelected)
             if (ch != null) {
-                callback?.onLetter(ch)
+                val accentDef = accentKey?.let { rows[it.row][it.col] }
+                if (ch == ' ' && accentDef?.kind == KeyKind.SPACE) {
+                    callback?.onSpaceKey()
+                } else {
+                    callback?.onLetter(ch)
+                }
                 if (ch.isLetter()) consumeShift()
             }
         } else if (cursorSliding) {
@@ -617,12 +756,13 @@ class KeyboardView(context: Context) : View(context) {
                 consumeShift()
             }
         } else if (pressedStrip != null && commit) {
-            val strip = pressedStrip
-            val wide = downX < width / 2f &&
-                (strip == StripKey.GLOBE || event.x < dp(110f))
-            if (strip == StripKey.GLOBE && wide) callback?.onGlobeKey()
-            if (strip == StripKey.MIC) callback?.onMicKey()
-            if (strip == StripKey.GLOBE && !wide) callback?.onGlobeKey()
+            if (!stripLongPressed) {
+                if (pressedStrip == StripKey.GLOBE) {
+                    callback?.onGlobeKey()
+                } else {
+                    callback?.onMicKey()
+                }
+            }
         } else if (commit && pressed != null) {
             val upHit = hitKey(event.x, event.y)
             if (upHit == pressed) {
@@ -635,6 +775,7 @@ class KeyboardView(context: Context) : View(context) {
         accentOptions = emptyList()
         pressed = null
         pressedStrip = null
+        stripLongPressed = false
         activePointerId = -1
         cursorSliding = false
         swipeStarted = false
@@ -724,11 +865,17 @@ class KeyboardView(context: Context) : View(context) {
         val runnable = Runnable {
             if (pressed != pos || activePointerId == -1) return@Runnable
             val def = rows[pos.row][pos.col]
-            val base = def.label.firstOrNull() ?: return@Runnable
-            val extras = LanguageData.alternativesFor(base)
-            if (extras.isEmpty()) return@Runnable
-            val baseCased = if (base.isLetter()) casedChar(base) else base
-            accentOptions = listOf(baseCased) + extras
+            val options: List<Char>
+            if (def.kind == KeyKind.SPACE) {
+                options = listOf(' ') + LanguageData.alternativesFor(' ')
+            } else {
+                val base = def.label.firstOrNull() ?: return@Runnable
+                val extras = LanguageData.alternativesFor(base)
+                if (extras.isEmpty()) return@Runnable
+                val baseCased = if (base.isLetter()) casedChar(base) else base
+                options = listOf(baseCased) + extras
+            }
+            accentOptions = options
             accentSelected = 0
             accentKey = pos
             accentTriggered = true
@@ -771,8 +918,22 @@ class KeyboardView(context: Context) : View(context) {
         bubbleAnimator.start()
     }
 
+    private fun cycleHandMode() {
+        val next = when (handMode) {
+            HandMode.OFF -> HandMode.LEFT
+            HandMode.LEFT -> HandMode.RIGHT
+            HandMode.RIGHT -> HandMode.FLOAT
+            HandMode.FLOAT -> HandMode.OFF
+        }
+        handMode = next
+        callback?.onOneHandedModeChanged(next)
+        Haptics.doubleClick(this, settings?.hapticsEnabled ?: true)
+        invalidate()
+    }
+
     private fun haptic(strong: Boolean = false) {
-        Haptics.tick(this, strong, settings?.hapticsEnabled ?: true)
+        val effectiveStrong = strong || settings?.hapticStrength == 1
+        Haptics.tick(this, effectiveStrong, settings?.hapticsEnabled ?: true)
     }
 
     private fun playKeySound() {
@@ -806,7 +967,15 @@ class KeyboardView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         bgPaint.color = palette.bg
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        if (handMode == HandMode.FLOAT && contentRightPx > contentLeftPx) {
+            tmpRect.set(
+                contentLeftPx - dp(3f), 0f,
+                contentRightPx + dp(3f), height.toFloat()
+            )
+            canvas.drawRoundRect(tmpRect, dp(18f), dp(18f), bgPaint)
+        } else {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        }
 
         drawSuggestions(canvas)
 
@@ -825,20 +994,33 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawSuggestions(canvas: Canvas) {
         if (!suggestionsEnabled) return
         val expandW = dp(46f)
-        val availW = width - expandW
+        val boundsLeft = if (contentRightPx > contentLeftPx) {
+            contentLeftPx
+        } else {
+            0f
+        }
+        val boundsRight = if (contentRightPx > contentLeftPx) {
+            contentRightPx
+        } else {
+            width.toFloat()
+        }
+        val availW = boundsRight - boundsLeft - expandW
         val shown = suggestions.take(3)
         if (shown.isEmpty()) {
-            drawChevron(canvas, width - expandW / 2f, suggestionHeight / 2f, dp(9f))
+            drawChevron(
+                canvas, boundsRight - expandW / 2f,
+                suggestionHeight / 2f, dp(9f)
+            )
             return
         }
         val cellW = availW / 3f
         dividerPaint.color = palette.divider
         dividerPaint.strokeWidth = dp(1f)
         for (i in 1 until 3) {
-            val x = cellW * i
+            val x = boundsLeft + cellW * i
             canvas.drawLine(x, dp(13f), x, suggestionHeight - dp(13f), dividerPaint)
         }
-        textPaint.textSize = dp(17f)
+        textPaint.textSize = suggestionHeight * 0.38f
         shown.forEachIndexed { index, word ->
             textPaint.color = palette.text
             textPaint.typeface = if (index == 1) {
@@ -846,10 +1028,13 @@ class KeyboardView(context: Context) : View(context) {
             } else {
                 Typeface.create("sans-serif", Typeface.NORMAL)
             }
-            val cx = cellW * index + cellW / 2f
+            val cx = boundsLeft + cellW * index + cellW / 2f
             drawCenteredText(canvas, word, cx, suggestionHeight / 2f, textPaint)
         }
-        drawChevron(canvas, width - expandW / 2f, suggestionHeight / 2f, dp(9f))
+        drawChevron(
+            canvas, boundsRight - expandW / 2f,
+            suggestionHeight / 2f, dp(9f)
+        )
     }
 
     private fun drawExpandedSuggestions(canvas: Canvas) {
@@ -863,12 +1048,22 @@ class KeyboardView(context: Context) : View(context) {
             textPaint.textAlign = Paint.Align.LEFT
             val baseline = top + itemHeight / 2f -
                 (textPaint.fontMetrics.ascent + textPaint.fontMetrics.descent) / 2f
-            canvas.drawText(word, dp(18f), baseline, textPaint)
+            val leftInset = if (contentRightPx > contentLeftPx) {
+                contentLeftPx + dp(18f)
+            } else {
+                dp(18f)
+            }
+            canvas.drawText(word, leftInset, baseline, textPaint)
             textPaint.textAlign = Paint.Align.CENTER
             dividerPaint.color = palette.divider
+            val rightInset = if (contentRightPx > contentLeftPx) {
+                contentRightPx - dp(18f)
+            } else {
+                width.toFloat() - dp(18f)
+            }
             canvas.drawLine(
-                dp(18f), top + itemHeight,
-                width.toFloat() - dp(18f), top + itemHeight, dividerPaint
+                leftInset, top + itemHeight,
+                rightInset, top + itemHeight, dividerPaint
             )
         }
     }
@@ -890,7 +1085,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun drawKeys(canvas: Canvas) {
-        val radius = dp(5f)
+        val radius = metrics.radius
         rows.forEachIndexed { rowIndex, row ->
             row.forEachIndexed { colIndex, def ->
                 val rect = rects[rowIndex][colIndex]
@@ -971,8 +1166,12 @@ class KeyboardView(context: Context) : View(context) {
                     def.label
                 }
                 textPaint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-                textPaint.color = if (def.kind == KeyKind.LETTER) palette.text else palette.text
-                textPaint.textSize = min(rect.width() * 0.52f, dp(23f))
+                textPaint.color = palette.text
+                val upperFactor = if (shown.any { it.isUpperCase() }) 0.92f else 1f
+                textPaint.textSize = min(
+                    metrics.letterFont * upperFactor,
+                    rect.width() * 0.72f
+                )
                 drawCenteredText(canvas, shown, cx, cy, textPaint)
             }
         }
@@ -1070,18 +1269,32 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawBottomStrip(canvas: Canvas) {
         val cy = bottomStripTop + bottomStripHeight / 2f
-        val globeColor = if (pressedStrip == StripKey.GLOBE) palette.text else palette.muted
+        val boundsLeft = if (contentRightPx > contentLeftPx) {
+            contentLeftPx
+        } else {
+            0f
+        }
+        val boundsRight = if (contentRightPx > contentLeftPx) {
+            contentRightPx
+        } else {
+            width.toFloat()
+        }
         val saved = iconPaint.color
-        iconPaint.color = globeColor
-        drawGlobeIcon(canvas, dp(34f), cy, dp(11f))
+        iconPaint.color = if (pressedStrip == StripKey.GLOBE) {
+            palette.text
+        } else {
+            palette.muted
+        }
+        drawGlobeIcon(canvas, boundsLeft + dp(34f), cy, dp(11f))
         iconPaint.color = saved
-        drawMicIcon(canvas, width - dp(34f), cy)
-        // Slim gesture pill, like the reference screenshots.
+        drawMicIcon(canvas, boundsRight - dp(34f), cy)
+        // Slim gesture pill, centred within the keyboard content.
+        val pillCx = (boundsLeft + boundsRight) / 2f
         fillPaint.color = palette.muted
         fillPaint.alpha = 140
         tmpRect.set(
-            width / 2f - dp(17f), cy - dp(2f),
-            width / 2f + dp(17f), cy + dp(2f)
+            pillCx - dp(17f), cy - dp(2f),
+            pillCx + dp(17f), cy + dp(2f)
         )
         canvas.drawRoundRect(tmpRect, dp(2f), dp(2f), fillPaint)
         fillPaint.alpha = 255
@@ -1099,8 +1312,19 @@ class KeyboardView(context: Context) : View(context) {
         val cellW = dp(38f)
         val w = cellW * count
         val h = dp(44f)
+        val boundsLeft = if (contentRightPx > contentLeftPx) {
+            contentLeftPx
+        } else {
+            0f
+        }
+        val boundsRight = if (contentRightPx > contentLeftPx) {
+            contentRightPx
+        } else {
+            width.toFloat()
+        }
         val cx = (keyRect.centerX()).coerceIn(
-            w / 2f + dp(4f), width - w / 2f - dp(4f)
+            boundsLeft + w / 2f + dp(4f),
+            boundsRight - w / 2f - dp(4f)
         )
         val bottom = keyRect.top - dp(10f)
         accentRect.set(cx - w / 2f, bottom - h, cx + w / 2f, bottom)
@@ -1145,8 +1369,19 @@ class KeyboardView(context: Context) : View(context) {
 
         val bw = min(keyRect.width() * 1.45f, dp(76f))
         val bh = keyRect.height() * 1.32f
+        val boundsLeft = if (contentRightPx > contentLeftPx) {
+            contentLeftPx
+        } else {
+            0f
+        }
+        val boundsRight = if (contentRightPx > contentLeftPx) {
+            contentRightPx
+        } else {
+            width.toFloat()
+        }
         val cx = keyRect.centerX().coerceIn(
-            bw / 2f + dp(4f), width - bw / 2f - dp(4f)
+            boundsLeft + bw / 2f + dp(4f),
+            boundsRight - bw / 2f - dp(4f)
         )
         val bottom = keyRect.top - dp(7f)
         val top = max(2f, bottom - bh)

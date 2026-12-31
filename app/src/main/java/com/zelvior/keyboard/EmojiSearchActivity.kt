@@ -69,8 +69,14 @@ class EmojiSearchActivity : Activity() {
         fieldParams.setMargins(dp(14f), dp(14f), dp(14f), dp(10f))
         root.addView(field, fieldParams)
 
+        val activitySettings = KeyboardSettings(this)
         val picker = EmojiPickerView(this).apply {
             dark = night
+            defaultSkinTone = activitySettings.defaultSkinTone
+            onSkinToneChosen = { tone ->
+                activitySettings.defaultSkinTone = tone
+                defaultSkinTone = tone
+            }
             entries = emptyList()
             onEmojiSelected = { emoji ->
                 EmojiSearchBridge.pendingEmoji = emoji

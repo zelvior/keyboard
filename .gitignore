@@ -10,6 +10,7 @@ captures/
 # Keystores (CI uses secrets; never commit signing material)
 *.jks
 *.keystore
+!keystore/zelvi-release.keystore
 keystore.properties
 
 # Generated emoji assets (run tools/fetch_emoji_assets.py or let CI do it)

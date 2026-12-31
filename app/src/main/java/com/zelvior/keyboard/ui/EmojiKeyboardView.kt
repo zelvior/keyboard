@@ -12,7 +12,7 @@ import com.zelvior.keyboard.data.EmojiEntry
 
 /**
  * Emoji page shown in place of the letter keyboard: search field,
- * category label, emoji grid and the iOS-style category tab bar
+ * category label, emoji grid and the category tab bar
  * (ABC returns to letters, ⌫ deletes the previous emoji).
  */
 class EmojiKeyboardView(
@@ -35,11 +35,23 @@ class EmojiKeyboardView(
             applyTheme()
         }
 
+    /** -1 = none, otherwise 0..4. Recolours every capable emoji. */
+    var defaultSkinTone: Int = -1
+        set(value) {
+            field = value.coerceIn(-1, 4)
+            picker.defaultSkinTone = field
+            refreshSkinToneButtons()
+        }
+
     private val picker = EmojiPickerView(context)
     private val searchField = TextView(context)
     private val categoryLabel = TextView(context)
     private val tabBar = LinearLayout(context)
     private val tabViews = ArrayList<TextView>()
+    private val toneRow = LinearLayout(context)
+    private val toneLabel = TextView(context)
+    private var noneToneButton: TextView? = null
+    private val toneButtons = ArrayList<View>()
 
     private var currentCategory = 1
 
@@ -49,8 +61,14 @@ class EmojiKeyboardView(
     init {
         orientation = LinearLayout.VERTICAL
         picker.onEmojiSelected = { emoji -> onEmojiSelected?.invoke(emoji) }
+        picker.onSkinToneChosen = { tone ->
+            settings?.defaultSkinTone = tone
+            defaultSkinTone = tone
+        }
+        defaultSkinTone = settings?.defaultSkinTone ?: -1
         buildSearchField()
         buildCategoryLabel()
+        buildSkinToneRow()
         addView(
             picker,
             LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
@@ -79,6 +97,99 @@ class EmojiKeyboardView(
         categoryLabel.textSize = 13f
         categoryLabel.setPadding(dp(16f).toInt(), dp(2f).toInt(), dp(16f).toInt(), dp(4f).toInt())
         addView(categoryLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun buildSkinToneRow() {
+        toneRow.orientation = LinearLayout.HORIZONTAL
+        toneRow.gravity = Gravity.CENTER_VERTICAL
+        toneRow.setPadding(
+            dp(16f).toInt(), dp(2f).toInt(), dp(16f).toInt(), dp(6f).toInt()
+        )
+        toneLabel.text = "Skin tone"
+        toneLabel.textSize = 13f
+        toneRow.addView(
+            toneLabel,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+        )
+
+        val none = TextView(context).apply {
+            text = "None"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(10f).toInt(), dp(5f).toInt(), dp(10f).toInt(), dp(5f).toInt())
+            setOnClickListener { setDefaultTone(-1) }
+        }
+        noneToneButton = none
+        val noneParams = LayoutParams(
+            LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT
+        )
+        noneParams.leftMargin = dp(12f).toInt()
+        toneRow.addView(none, noneParams)
+
+        val tones = intArrayOf(
+            0xFFFFDFC4.toInt(), 0xFFF1C27D.toInt(), 0xFFE0AC69.toInt(),
+            0xFFC68642.toInt(), 0xFF8D5524.toInt()
+        )
+        tones.forEachIndexed { index, color ->
+            val circle = View(context)
+            circle.contentDescription = "Skin tone ${index + 1}"
+            circle.setOnClickListener { setDefaultTone(index) }
+            val params = LayoutParams(dp(28f).toInt(), dp(28f).toInt())
+            params.leftMargin = dp(10f).toInt()
+            circle.layoutParams = params
+            circle.tag = color
+            toneButtons.add(circle)
+            toneRow.addView(circle)
+        }
+
+        val hint = TextView(context).apply {
+            text = "applies to every 👋"
+            textSize = 12f
+            setPadding(dp(12f).toInt(), 0, 0, 0)
+        }
+        hint.tag = "tone_hint"
+        toneRow.addView(
+            hint,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+        )
+        addView(
+            toneRow,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        )
+        refreshSkinToneButtons()
+    }
+
+    private fun setDefaultTone(tone: Int) {
+        settings?.defaultSkinTone = tone
+        defaultSkinTone = tone
+    }
+
+    private fun refreshSkinToneButtons() {
+        val tones = intArrayOf(
+            0xFFFFDFC4.toInt(), 0xFFF1C27D.toInt(), 0xFFE0AC69.toInt(),
+            0xFFC68642.toInt(), 0xFF8D5524.toInt()
+        )
+        noneToneButton?.let { button ->
+            button.background = if (defaultSkinTone < 0) {
+                roundedBackground(if (dark) 0x33FFFFFF else 0x33000000)
+            } else {
+                null
+            }
+        }
+        toneButtons.forEachIndexed { index, view ->
+            val selected = index == defaultSkinTone
+            val drawable = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(tones[index])
+                if (selected) {
+                    setStroke(
+                        dp(2f).toInt(),
+                        if (dark) 0xFFFFFFFF.toInt() else 0xFF111318.toInt()
+                    )
+                }
+            }
+            view.background = drawable
+        }
     }
 
     private fun buildTabBar() {
@@ -132,7 +243,12 @@ class EmojiKeyboardView(
     private fun entriesForCategory(index: Int): List<EmojiEntry> {
         if (index == 0) {
             val recents = settings?.emojiRecents().orEmpty()
-            return recents.map { EmojiEntry(it) }
+            return recents.map { emoji ->
+                EmojiEntry(
+                    emoji,
+                    skinToneCapable = EmojiData.isSkinToneCapable(emoji)
+                )
+            }
         }
         return EmojiData.categories[index].second
     }
@@ -176,6 +292,20 @@ class EmojiKeyboardView(
         )
 
         categoryLabel.setTextColor(if (dark) 0xFFAEAEB2.toInt() else 0xFF6E6E73.toInt())
+        toneLabel.setTextColor(if (dark) 0xFFAEAEB2.toInt() else 0xFF6E6E73.toInt())
+        noneToneButton?.setTextColor(
+            if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+        )
+        for (i in 0 until toneRow.childCount) {
+            (toneRow.getChildAt(i) as? TextView)?.let { child ->
+                if (child.tag == "tone_hint") {
+                    child.setTextColor(
+                        if (dark) 0xFFAEAEB2.toInt() else 0xFF6E6E73.toInt()
+                    )
+                }
+            }
+        }
+        refreshSkinToneButtons()
         tabBar.setBackgroundColor(bg)
         val tabColor = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
         tabViews.forEach { it.setTextColor(tabColor) }

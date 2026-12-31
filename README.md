@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" width="128" alt="Zelvi Keyboard logo"></p>
+
 # Zelvi Keyboard
 
 A **super lightweight, smooth Android keyboard** with no account, no ads
@@ -6,12 +8,12 @@ and no tracking. One universal APK runs everywhere from **Android 5
 **arm64-v8a** (pure Kotlin, zero native libraries, zero runtime
 dependencies beyond the framework).
 
-The typing surface closely follows the iOS 18 keyboard design language —
-implemented from scratch in Kotlin with its own branding and assets
-(not affiliated with Apple): light/dark themes, system-style key
-shadows, the magnification popup bubble, long-press accent strip,
-slide-on-spacebar cursor movement, swipe typing with a glowing trail,
-and crisp short-tick haptics. The emoji picker additionally **bundles
+The typing surface follows the design language of 2018's most-loved
+phone keyboard — re-implemented from scratch in Kotlin with its own
+branding and assets: light/dark themes, soft key shadows, the
+magnification popup bubble, long-press accent strip, slide-on-spacebar
+cursor movement, swipe typing with a glowing trail, and crisp
+short-tick haptics. The emoji picker additionally **bundles
 emoji images and a colour emoji font**, so the newest emojis are visible
 in the picker even on Android 8, whose system font long predates them.
 
@@ -20,9 +22,9 @@ in the picker even on Android 8, whose system font long predates them.
 - **Lightweight by design** — framework-only Kotlin, custom Canvas
   keyboard (no per-key views, no layout inflation while typing),
   preallocated paints/paths, R8 minification + resource shrinking.
-- **iOS 18-style experience**
+- **A polished, fluid typing experience**
   - Light & dark themes (system / light / dark in settings)
-  - Lowercase key labels that uppercase with shift/caps, like iOS
+  - Lowercase key labels that uppercase with shift/caps
   - Springy key popup bubble over the pressed key
   - Long-press a letter for accents (à á â ä…), long-press `.` for `, ? ! …`
   - One-shot shift, double-tap shift for caps lock, delete auto-repeat
@@ -38,6 +40,26 @@ in the picker even on Android 8, whose system font long predates them.
   action-key labels (`search`, `go`, `done`, `next`) follow the editor,
   numeric fields open the numbers page.
 - **Voice typing** mic key using the system speech recognizer.
+- **Built-in calculator** — type any sum (`200+10%`, `20% of 300`,
+  `sqrt(256)`) and the exact answer appears in the suggestion bar;
+  tap it to insert `= 220`. Exact decimal arithmetic, calculator-style
+  percentages, implicit multiplication.
+- **One-handed & floating modes** — shrink the keyboard to the left or
+  right thumb, or float it anywhere; long-press the globe key to cycle.
+- **Adaptive size** — key heights, gaps and bars scale with screen size
+  and orientation, with a Small/Default/Large setting.
+- **Emoji skin tones that stick** — pick a default tone once; every
+  skin-tone emoji in the picker is recoloured to match, in every
+  session.
+- **Clipboard history** — copied text is kept on-device (pinned clips
+  survive), insert any of it from the globe menu. Sensitive clips
+  flagged by other apps are never stored.
+- **Shortcuts** — your own expansions (`addr` → your address) in
+  Settings → Your data, expanded the moment you finish the word.
+- **Learns your words** — words you type repeatedly move into your
+  suggestions and are never autocorrected away. Clear them any time.
+- **Smarter corrections** — case-preserving autocorrect, sentence-start
+  suggestions, and a punctuation long-press strip on the space bar.
 
 Suggested emojis/search words are English-tuned; other languages use
 their own layouts and dictionaries (see below).
@@ -117,9 +139,10 @@ No native code is built, so the single APK is universal:
   - Finally it **creates/updates the GitHub Release for that tag** and
     attaches the renamed APK under the release.
 
-Optional signing secrets (otherwise CI falls back to debug signing so
-artefacts stay installable — do not ship debug-signed builds to users
-you don't control):
+Release builds are signed with the stable release keystore committed at
+`keystore/zelvi-release.keystore` (alias `zelvi`), so every released APK
+installs and updates cleanly. Optional CI secrets can override it (for
+example with a private Play Store upload key):
 
 | Secret | Purpose |
 | --- | --- |
@@ -167,8 +190,5 @@ tools/fetch_emoji_assets.py Emoji asset bundler (also run by CI)
 - Downloadable language packs so the base APK stays tiny
 - Subsetted emoji font (smaller than shipping every Twemoji PNG)
 - Two-thumb multitouch and improved swipe scoring with touch geometry
-- Clipboard history and one-handed mode
-
-Zelvi Keyboard is an independent project, built from scratch. Apple,
-iOS and iPhone are trademarks of Apple Inc.; this project is not
-affiliated with or endorsed by Apple.
+Zelvi Keyboard is an independent project, designed and built from
+scratch. All trademarks belong to their respective owners.

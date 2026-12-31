@@ -17,6 +17,7 @@ import android.widget.OverScroller
 import com.zelvior.keyboard.data.EmojiData
 import com.zelvior.keyboard.data.EmojiEntry
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Scrollable emoji grid.
@@ -30,6 +31,21 @@ import kotlin.math.abs
 class EmojiPickerView(context: Context) : View(context) {
 
     var onEmojiSelected: ((String) -> Unit)? = null
+
+    /** Called when the user picks a tone in the long-press strip. */
+    var onSkinToneChosen: ((Int) -> Unit)? = null
+
+    /**
+     * Persisted default tone (-1 = none, 0..4). When set, every
+     * skin-tone-capable emoji in the grid is rendered — and inserted —
+     * with this tone, so one selection recolours the whole set.
+     */
+    var defaultSkinTone: Int = -1
+        set(value) {
+            field = value.coerceIn(-1, 4)
+            invalidate()
+        }
+
     var dark: Boolean = false
         set(value) {
             field = value
@@ -45,7 +61,7 @@ class EmojiPickerView(context: Context) : View(context) {
             invalidate()
         }
 
-    private val columns = 8
+    private var columns = 8
     private val density: Float = resources.displayMetrics.density
     private fun dp(value: Float): Float = value * density
 
@@ -93,6 +109,15 @@ class EmojiPickerView(context: Context) : View(context) {
         return rows * rowHeight
     }
     private fun maxScroll(): Float = maxOf(0f, contentHeight() - height)
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0) {
+            // Reference cells are ~46pt wide: 7 columns on small phones,
+            // up to 10 on tablets/landscape.
+            columns = (w / density / 46f).roundToInt().coerceIn(7, 10)
+        }
+    }
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val w = if (MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED) {
@@ -174,13 +199,21 @@ class EmojiPickerView(context: Context) : View(context) {
                 if (toneEntry != null) {
                     val entry = toneEntry!!
                     val emoji = EmojiData.withSkinTone(entry.emoji, toneSelected)
+                    onSkinToneChosen?.invoke(toneSelected)
                     toneEntry = null
                     toneCell = null
                     invalidate()
                     onEmojiSelected?.invoke(emoji)
                 } else if (!dragging) {
                     entryAt(event.x, event.y)?.let { (_, entry) ->
-                        onEmojiSelected?.invoke(entry.emoji)
+                        val emoji = if (entry.skinToneCapable &&
+                            defaultSkinTone >= 0
+                        ) {
+                            EmojiData.withSkinTone(entry.emoji, defaultSkinTone)
+                        } else {
+                            entry.emoji
+                        }
+                        onEmojiSelected?.invoke(emoji)
                     }
                 } else {
                     velocityTracker?.computeCurrentVelocity(1000)
@@ -223,7 +256,7 @@ class EmojiPickerView(context: Context) : View(context) {
             if (activePointerId == -1) return@Runnable
             toneEntry = entry
             toneCell = cellRect(index)
-            toneSelected = 2
+            toneSelected = if (defaultSkinTone >= 0) defaultSkinTone else 2
             invalidate()
         }
         longPressRunnable = runnable
@@ -290,7 +323,12 @@ class EmojiPickerView(context: Context) : View(context) {
     }
 
     private fun drawCell(canvas: Canvas, entry: EmojiEntry, rect: RectF) {
-        val bitmap = emojiBitmap(entry.emoji)
+        val shown = if (entry.skinToneCapable && defaultSkinTone >= 0) {
+            EmojiData.withSkinTone(entry.emoji, defaultSkinTone)
+        } else {
+            entry.emoji
+        }
+        val bitmap = emojiBitmap(shown)
         if (bitmap != null) {
             val size = minOf(rect.width(), rect.height()) * 0.78f
             val left = rect.centerX() - size / 2f
@@ -303,7 +341,7 @@ class EmojiPickerView(context: Context) : View(context) {
         textPaint.textSize = rect.width() * 0.62f
         val metrics = textPaint.fontMetrics
         val baseline = rect.centerY() - (metrics.ascent + metrics.descent) / 2f
-        canvas.drawText(entry.emoji, rect.centerX(), baseline, textPaint)
+        canvas.drawText(shown, rect.centerX(), baseline, textPaint)
     }
 
     private fun drawToneStrip(canvas: Canvas) {

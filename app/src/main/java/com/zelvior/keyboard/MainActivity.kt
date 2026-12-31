@@ -1,6 +1,7 @@
 package com.zelvior.keyboard
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -16,7 +17,9 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.EditText
 import android.widget.TextView
+import android.widget.Toast
 import com.zelvior.keyboard.engine.LanguageData
 
 /**
@@ -180,9 +183,62 @@ class MainActivity : Activity() {
         root.addView(toggle("Key popup bubble", settings.popupEnabled, foreground) {
             settings.popupEnabled = it
         })
+        root.addView(toggle("Strong haptics", settings.strongHaptics, foreground) {
+            settings.strongHaptics = it
+            if (it) Haptics.tick(window.decorView, strong = true)
+        })
+        root.addView(toggle("Number row", settings.numberRowEnabled, foreground) {
+            settings.numberRowEnabled = it
+        })
+
+        // Size & placement — the keyboard adapts to the screen; these
+        // options bias its size and position.
+        root.addView(heading("Size & placement", foreground))
+        root.addView(cycleRow(
+            "One-handed & floating",
+            { handModeLabel(settings.handMode.name) }
+        ) {
+            val modes = listOf("OFF", "LEFT", "RIGHT", "FLOAT")
+            val next = modes[(modes.indexOf(settings.handMode.name) + 1) % modes.size]
+            settings.handMode = com.zelvior.keyboard.engine.HandMode.valueOf(next)
+        })
+        root.addView(cycleRow(
+            "Keyboard size",
+            {
+                when {
+                    settings.keyboardScale < 0.95f -> "Small"
+                    settings.keyboardScale > 1.05f -> "Large"
+                    else -> "Default"
+                }
+            }
+        ) {
+            settings.keyboardScale = when {
+                settings.keyboardScale < 0.95f -> 1.0f
+                settings.keyboardScale < 1.05f -> 1.1f
+                else -> 0.9f
+            }
+        })
+
+        // Your data: shortcuts, clipboard history, learned words
+        root.addView(heading("Your data", foreground))
+        root.addView(actionRow("Shortcuts") { showShortcutsDialog() })
+        root.addView(actionRow("Clipboard history") { showClipboardDialog() })
+        root.addView(actionRow("Forget learned words") {
+            settings.clearLearnedWords()
+            Toast.makeText(this, "Learned words cleared", Toast.LENGTH_SHORT)
+                .show()
+        })
 
         // Emoji assets
         root.addView(heading("Emojis", foreground))
+        root.addView(cycleRow(
+            "Default skin tone",
+            { skinToneLabel(settings.defaultSkinTone) }
+        ) {
+            settings.defaultSkinTone =
+                if (settings.defaultSkinTone >= 4) -1
+                else settings.defaultSkinTone + 1
+        })
         emojiAssetsView = TextView(this).apply {
             textSize = 14f
             setTextColor(secondary)
@@ -203,6 +259,169 @@ class MainActivity : Activity() {
         scrollView.setBackgroundColor(screenBackground)
         scrollView.addView(root)
         setContentView(scrollView)
+    }
+
+    private fun handModeLabel(name: String): String = when (name) {
+        "LEFT" -> "Left-handed"
+        "RIGHT" -> "Right-handed"
+        "FLOAT" -> "Floating"
+        else -> "Off"
+    }
+
+    private fun skinToneLabel(tone: Int): String = when (tone) {
+        0 -> "Light"
+        1 -> "Medium light"
+        2 -> "Medium"
+        3 -> "Medium dark"
+        4 -> "Dark"
+        else -> "None"
+    }
+
+    /** A settings row showing a value; tapping it cycles to the next value. */
+    private fun cycleRow(
+        title: String,
+        value: () -> String,
+        onCycle: () -> Unit
+    ): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.minimumHeight = dp(48f)
+        val label = TextView(this).apply {
+            text = title
+            textSize = 16f
+            setPadding(0, dp(6f), 0, dp(6f))
+        }
+        val valueView = TextView(this).apply {
+            text = value()
+            textSize = 15f
+            gravity = Gravity.END
+        }
+        row.addView(
+            label,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        row.addView(
+            valueView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        row.setOnClickListener {
+            onCycle()
+            valueView.text = value()
+        }
+        return row
+    }
+
+    private fun actionRow(title: String, onClick: () -> Unit): View {
+        val row = TextView(this).apply {
+            text = title
+            textSize = 16f
+            minimumHeight = dp(48f)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6f), 0, dp(6f))
+            setOnClickListener { onClick() }
+        }
+        return row
+    }
+
+    private fun showShortcutsDialog() {
+        val snippets = settings.snippets()
+        val keys = snippets.keys.sorted()
+        val actions = ArrayList<String>()
+        val labels = keys.map { key -> "$key  →  ${snippets[key]}" }
+            .toMutableList()
+        labels.add("+ Add shortcut")
+        AlertDialog.Builder(this)
+            .setTitle("Shortcuts")
+            .setItems(labels.toTypedArray()) { dialog, which ->
+                if (which < keys.size) {
+                    val key = keys[which]
+                    AlertDialog.Builder(this)
+                        .setTitle(key)
+                        .setMessage(snippets[key])
+                        .setPositiveButton("Delete") { _, _ ->
+                            settings.removeSnippet(key)
+                            showShortcutsDialog()
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                } else {
+                    showAddShortcutDialog()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showAddShortcutDialog() {
+        val trigger = EditText(this).apply { hint = "Type this, e.g. addr" }
+        val expansion = EditText(this).apply { hint = "Replace with, e.g. my address" }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(8f), dp(20f), 0)
+            addView(trigger)
+            addView(expansion)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Add shortcut")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val key = trigger.text.toString().trim()
+                val value = expansion.text.toString()
+                if (key.isNotEmpty() && value.isNotEmpty()) {
+                    settings.putSnippet(key, value)
+                }
+                showShortcutsDialog()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showClipboardDialog() {
+        val pinned = settings.pinnedClips()
+        val history = settings.clipboardHistory().filter { it !in pinned }
+        val all = pinned + history
+        if (all.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Clipboard history")
+                .setMessage("Nothing copied yet. \nCopied text is stored on this device only.")
+                .setNegativeButton("Close", null)
+                .show()
+            return
+        }
+        val labels = all.mapIndexed { index, text ->
+            (if (index < pinned.size) "📌 " else "") +
+                text.replace("\n", " ").take(70)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Clipboard history")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val text = all[which]
+                val isPinned = text in settings.pinnedClips()
+                AlertDialog.Builder(this)
+                    .setTitle(text.replace("\n", " ").take(80))
+                    .setItems(
+                        arrayOf(
+                            if (isPinned) "Unpin" else "Pin",
+                            "Remove",
+                            "Clear all"
+                        )
+                    ) { _, option ->
+                        when (option) {
+                            0 -> settings.togglePinClip(text)
+                            1 -> settings.removeClipboardEntry(text)
+                            else -> settings.clearClipboardHistory()
+                        }
+                        showClipboardDialog()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     override fun onResume() {

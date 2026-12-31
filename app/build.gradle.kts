@@ -1,10 +1,11 @@
 import java.io.File
 
-// Release signing is opt-in via CI secrets / local env vars. When no keystore
-// is configured the release build falls back to the debug key so that APKs
-// built by GitHub Actions remain installable for testing. For Play Store,
-// set the four RELEASE_* environment variables (see README).
+// Signing: CI secrets / env vars win; otherwise the keystore committed
+// at keystore/zelvi-release.keystore (alias "zelvi") is used, so release
+// APKs always carry a stable signature and install as updates.
+val repoKeystore = File(rootDir, "keystore/zelvi-release.keystore")
 val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_FILE")
+    ?: repoKeystore.absolutePath
 val hasReleaseKeystore =
     !releaseKeystorePath.isNullOrBlank() && File(releaseKeystorePath).exists()
 
@@ -30,10 +31,12 @@ android {
     signingConfigs {
         create("release") {
             if (hasReleaseKeystore) {
-                storeFile = file(releaseKeystorePath!!)
-                storePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: ""
+                storeFile = file(releaseKeystorePath)
+                storePassword = System.getenv("RELEASE_STORE_PASSWORD")
+                    ?: "zelvi-release"
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "zelvi"
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+                    ?: "zelvi-release"
             }
         }
     }

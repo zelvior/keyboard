@@ -1630,7 +1630,6 @@ remote
 dark
 programming
 external
-apple
 le
 regarding
 instructions

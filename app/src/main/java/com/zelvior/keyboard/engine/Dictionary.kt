@@ -22,10 +22,24 @@ class Dictionary(words: List<String>) {
     private val frequencyIndex: Map<String, Int> =
         words.withIndex().associate { (index, word) -> word to index }
 
+    /** Words the user typed and kept (names, slang); never autocorrected. */
+    private val learnedWords = LinkedHashSet<String>()
+
     val size: Int get() = words.size
 
-    fun contains(word: String): Boolean =
-        word.lowercase(Locale.ROOT) in wordSet
+    fun contains(word: String): Boolean {
+        val normalized = word.lowercase(Locale.ROOT)
+        return normalized in wordSet || normalized in learnedWords
+    }
+
+    fun addLearnedWord(word: String) {
+        val normalized = word.trim().lowercase(Locale.ROOT)
+        if (normalized.isNotEmpty() && normalized.all { it.isLetter() }) {
+            learnedWords.add(normalized)
+        }
+    }
+
+    fun learnedSnapshot(): List<String> = learnedWords.toList()
 
     fun topWords(count: Int): List<String> = words.take(count)
 
@@ -38,6 +52,13 @@ class Dictionary(words: List<String>) {
         if (p.isEmpty()) return words.take(limit)
 
         val out = ArrayList<String>(limit)
+        // Learned words first: they are what this user actually types.
+        for (word in learnedWords) {
+            if (word.startsWith(p)) {
+                out.add(word)
+                if (out.size >= limit) return out
+            }
+        }
         for (word in words) {
             if (word.startsWith(p)) {
                 out.add(word)
@@ -69,7 +90,7 @@ class Dictionary(words: List<String>) {
      */
     fun autocorrect(word: String): String? {
         val w = word.lowercase(Locale.ROOT)
-        if (w.length < 3 || w in wordSet) return null
+        if (w.length < 3 || w in wordSet || w in learnedWords) return null
         if (!w.all { it.isLetter() }) return null
 
         if (w.all { it.code < 128 }) {
@@ -154,6 +175,24 @@ class Dictionary(words: List<String>) {
     }
 
     companion object {
+        /**
+         * Re-apply the casing pattern of [original] to a [corrected] word:
+         * "Teh" -> "The" style fixes keep their capital, "TEH" stays loud.
+         */
+        fun matchCase(original: String, corrected: String): String {
+            if (original.isEmpty()) return corrected
+            val letters = original.filter { it.isLetter() }
+            if (letters.isNotEmpty() && letters.all { it.isUpperCase() }) {
+                return corrected.uppercase(Locale.ROOT)
+            }
+            val first = original.firstOrNull()
+            return if (first != null && first.isUpperCase()) {
+                corrected.replaceFirstChar { it.uppercaseChar() }
+            } else {
+                corrected
+            }
+        }
+
         fun collapseRepeats(value: String): String {
             val builder = StringBuilder(value.length)
             var previous = '\u0000'

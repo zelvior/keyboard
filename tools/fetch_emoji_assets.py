@@ -34,10 +34,9 @@ ROOT = Path(__file__).resolve().parent.parent
 EMOJI_DIR = ROOT / "app/src/main/assets/emoji"
 FONT_DIR = ROOT / "app/src/main/assets/fonts"
 FONT_PATH = FONT_DIR / "NotoColorEmoji.ttf"
-USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-)
+# Deliberately legacy-looking: Google Fonts serves woff2 to modern
+# browser agents, but a plain truetype file to legacy/unknown ones.
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64)"
 
 
 def download(url: str, user_agent: str = USER_AGENT) -> bytes:
