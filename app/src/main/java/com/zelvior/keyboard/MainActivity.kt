@@ -41,14 +41,14 @@ class MainActivity : Activity() {
         val night = (resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val background = if (night) 0xFF111318.toInt() else 0xFFF2F2F7.toInt()
+        val screenBackground = if (night) 0xFF111318.toInt() else 0xFFF2F2F7.toInt()
         val foreground = if (night) 0xFFFFFFFF.toInt() else 0xFF111318.toInt()
         val secondary = if (night) 0xFFAEAEB2.toInt() else 0xFF6E6E73.toInt()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20f), dp(24f), dp(20f), dp(24f))
-            setBackgroundColor(background)
+            setBackgroundColor(screenBackground)
         }
 
         val title = TextView(this).apply {
@@ -115,7 +115,7 @@ class MainActivity : Activity() {
         }
 
         // Language
-        root.addView(heading("Keyboard language", foreground, secondary, dp))
+        root.addView(heading("Keyboard language", foreground))
         val languageGroup = RadioGroup(this)
         LanguageData.packs.forEach { pack ->
             val radio = RadioButton(this).apply {
@@ -135,7 +135,7 @@ class MainActivity : Activity() {
         root.addView(languageGroup)
 
         // Appearance
-        root.addView(heading("Appearance", foreground, secondary, dp))
+        root.addView(heading("Appearance", foreground))
         val themeGroup = RadioGroup(this)
         val themeOptions = listOf(
             KeyboardSettings.ThemeMode.SYSTEM to "Match system",
@@ -161,7 +161,7 @@ class MainActivity : Activity() {
         root.addView(themeGroup)
 
         // Behaviour toggles
-        root.addView(heading("Typing", foreground, secondary, dp))
+        root.addView(heading("Typing", foreground))
         root.addView(toggle("Haptic feedback", settings.hapticsEnabled, foreground) {
             settings.hapticsEnabled = it
             if (it) Haptics.tick(window.decorView, strong = true)
@@ -198,7 +198,7 @@ class MainActivity : Activity() {
         root.addView(footer)
 
         val scrollView = ScrollView(this)
-        scrollView.setBackgroundColor(background)
+        scrollView.setBackgroundColor(screenBackground)
         scrollView.addView(root)
         setContentView(scrollView)
     }
@@ -210,15 +210,19 @@ class MainActivity : Activity() {
 
     private fun heading(
         text: String,
-        foreground: Int,
-        secondary: Int,
-        dp: (Float) -> Int
+        foreground: Int
     ): TextView = TextView(this).apply {
         this.text = text
         textSize = 18f
         setTypeface(typeface, android.graphics.Typeface.BOLD)
         setTextColor(foreground)
-        setPadding(0, dp(24f), 0, dp(4f))
+        val density = resources.displayMetrics.density
+        setPadding(
+            0,
+            (24f * density).toInt(),
+            0,
+            (4f * density).toInt()
+        )
         gravity = Gravity.START
     }
 
