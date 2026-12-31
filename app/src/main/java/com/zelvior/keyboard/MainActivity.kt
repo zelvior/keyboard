@@ -570,7 +570,7 @@ class MainActivity : Activity() {
     private fun primaryGradient(): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         setColors(intArrayOf(0xFF0DB0B0.toInt(), 0xFF2563EB.toInt()))
-        gradientType = GradientDrawable.LINEAR
+        gradientType = GradientDrawable.LINEAR_GRADIENT
         orientation = GradientDrawable.Orientation.BL_TR
     }
 
