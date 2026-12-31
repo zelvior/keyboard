@@ -1,0 +1,26 @@
+# Android / Gradle
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+
+# Keystores (CI uses secrets; never commit signing material)
+*.jks
+*.keystore
+keystore.properties
+
+# Generated emoji assets (run tools/fetch_emoji_assets.py or let CI do it)
+app/src/main/assets/emoji/*.png
+!app/src/main/assets/emoji/.gitkeep
+app/src/main/assets/emoji/LICENSE-GRAPHICS
+app/src/main/assets/fonts/*.ttf
+app/src/main/assets/fonts/NOTO-EMOJI-LICENSE.txt
+!app/src/main/assets/fonts/.gitkeep
+
+# OS / misc
+.DS_Store
+*.log
+dist/

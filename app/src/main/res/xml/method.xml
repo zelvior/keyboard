@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.zelvior.keyboard.MainActivity"
+    android:supportsSwitchingToNextInputMethod="true">
+
+    <subtype
+        android:imeSubtypeExtraValue="KeyboardId=english"
+        android:imeSubtypeLocale="en_US"
+        android:isAsciiCapable="true"
+        android:label="@string/subtype_en" />
+    <subtype
+        android:imeSubtypeExtraValue="KeyboardId=urdu"
+        android:imeSubtypeLocale="ur_PK"
+        android:isAsciiCapable="false"
+        android:label="@string/subtype_ur" />
+    <subtype
+        android:imeSubtypeExtraValue="KeyboardId=french"
+        android:imeSubtypeLocale="fr_FR"
+        android:isAsciiCapable="true"
+        android:label="@string/subtype_fr" />
+    <subtype
+        android:imeSubtypeExtraValue="KeyboardId=german"
+        android:imeSubtypeLocale="de_DE"
+        android:isAsciiCapable="true"
+        android:label="@string/subtype_de" />
+    <subtype
+        android:imeSubtypeExtraValue="KeyboardId=spanish"
+        android:imeSubtypeLocale="es_ES"
+        android:isAsciiCapable="true"
+        android:label="@string/subtype_es" />
+</input-method>
