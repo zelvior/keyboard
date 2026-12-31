@@ -609,14 +609,18 @@ class ZelviImeService : InputMethodService(), KeyboardCallback {
         try {
             val clip = clipboardManager?.primaryClip ?: return
             if (clip.itemCount == 0) return
-            try {
-                val extras = clip.description?.extras
-                if (extras != null &&
-                    extras.getBoolean("android.content.extra.IS_SENSITIVE")
-                ) {
-                    return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    val extras = clip.description?.extras
+                    if (extras != null &&
+                        extras.getBoolean(
+                            "android.content.extra.IS_SENSITIVE"
+                        )
+                    ) {
+                        return
+                    }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
             }
             val text = clip.getItemAt(0).coerceToText(this)?.toString()
                 ?: return
