@@ -49,7 +49,7 @@ class EmojiSearchActivity : Activity() {
 
         val field = EditText(this).apply {
             hint = "Search Emoji"
-            singleLine = true
+            isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
             textSize = 17f
             setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
