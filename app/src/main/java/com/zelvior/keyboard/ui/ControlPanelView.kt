@@ -84,7 +84,7 @@ class ControlPanelView(context: Context) : LinearLayout(context) {
             }
         }
         titleView.textSize = 17f
-        setTypeface(titleView, android.graphics.Typeface.BOLD)
+        titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
         val close = TextView(context).apply {
             text = "✕"
             textSize = 17f
@@ -111,10 +111,6 @@ class ControlPanelView(context: Context) : LinearLayout(context) {
         }
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         refresh()
-    }
-
-    private fun setTypeface(view: TextView, typeface: android.graphics.Typeface) {
-        view.setTypeface(typeface, android.graphics.Typeface.BOLD)
     }
 
     /** Rebuilds the rows for the current theme/page. Call on show. */
